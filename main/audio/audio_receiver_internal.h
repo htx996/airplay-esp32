@@ -15,7 +15,9 @@
 #include "audio_stream.h"
 #include "audio_timing.h"
 
-#define MAX_RTP_PACKET_SIZE 2048
+#define MAX_RTP_PACKET_SIZE       2048
+#define AUDIO_RESEND_WINDOW_BITS  256
+#define AUDIO_RESEND_WINDOW_WORDS (AUDIO_RESEND_WINDOW_BITS / 64)
 
 typedef struct {
   audio_stream_t *stream;
@@ -53,7 +55,7 @@ typedef struct {
   int64_t last_resend_error_time_us;      // Backoff timer on sendto failure
   bool rtp_sequence_valid;
   uint16_t resend_window_first;
-  uint64_t resend_missing_mask;
+  uint64_t resend_missing_mask[AUDIO_RESEND_WINDOW_WORDS];
   int64_t resend_last_request_time_us;
 
   // Post-seek RTP gates: together they form a window [discard_before_rtp,

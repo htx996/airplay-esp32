@@ -1,8 +1,13 @@
 .cache/
 .claude/
 .pio/
+.playwright-cli/
 .venv/
 .vscode/
+output/
+release/
+__pycache__/
+*.pyc
 build*
 !.github/workflows/build.yml
 managed_components/

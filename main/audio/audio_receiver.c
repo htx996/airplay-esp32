@@ -33,7 +33,7 @@ static void audio_receiver_reset_stats(void) {
 static void audio_receiver_reset_resend_state(void) {
   receiver.rtp_sequence_valid = false;
   receiver.resend_window_first = 0;
-  receiver.resend_missing_mask = 0;
+  memset(receiver.resend_missing_mask, 0, sizeof(receiver.resend_missing_mask));
   receiver.resend_last_request_time_us = 0;
   receiver.last_resend_error_time_us = 0;
 }
@@ -114,10 +114,7 @@ esp_err_t audio_receiver_init(void) {
     return ESP_ERR_NO_MEM;
   }
 
-  size_t pending_capacity =
-      sizeof(audio_frame_header_t) +
-      ((size_t)MAX_SAMPLES_PER_FRAME * AUDIO_MAX_CHANNELS * sizeof(int16_t));
-  audio_timing_init(&receiver.timing, pending_capacity);
+  audio_timing_init(&receiver.timing);
   audio_timing_set_format(&receiver.timing, &receiver.stream->format);
 
   receiver.buffered_listen_socket = -1;
@@ -291,8 +288,7 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
                (long)delta, (float)delta / sample_rate);
       audio_buffer_flush(&receiver.buffer);
       receiver.timing.playout_started = false;
-      receiver.timing.pending_valid = false;
-      receiver.timing.pending_frame_len = 0;
+      receiver.timing.held_early_valid = false;
       receiver.timing.ready_time_us = 0;
       receiver.timing.deferred_flush_pending = false;
       receiver.blocks_read_in_sequence = 0;
@@ -331,8 +327,7 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
                (long)rtp_ahead, (float)rtp_ahead / sample_rate);
       audio_buffer_flush(&receiver.buffer);
       receiver.timing.playout_started = false;
-      receiver.timing.pending_valid = false;
-      receiver.timing.pending_frame_len = 0;
+      receiver.timing.held_early_valid = false;
       receiver.timing.ready_time_us = 0;
       receiver.timing.deferred_flush_pending = false;
       receiver.blocks_read_in_sequence = 0;
@@ -579,7 +574,7 @@ size_t audio_receiver_read(int16_t *buffer, size_t samples) {
 
 bool audio_receiver_has_data(void) {
   int buffered_frames = audio_buffer_get_frame_count(&receiver.buffer);
-  return buffered_frames > 0 || receiver.timing.pending_valid;
+  return buffered_frames > 0;
 }
 
 void audio_receiver_flush(void) {

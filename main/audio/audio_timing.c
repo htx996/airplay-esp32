@@ -1,5 +1,4 @@
 #include <inttypes.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "audio_timing.h"
@@ -36,17 +35,10 @@
 #else
 #define RT_TIMING_THRESHOLD_US 50000 // 50ms early/late threshold (realtime)
 #endif
-// MAX_CONSECUTIVE_EARLY: safety valve — counts how many consecutive calls to
-// audio_timing_read returned silence because the pending frame was still too
-// early.  Each call corresponds to one DMA period (~46 ms on I2S at 44100 Hz).
-// 50 calls × 46 ms ≈ 2.3 s: long enough that a legitimate pre-buffer of any
-// realistic depth will never hit it, short enough to detect a genuinely stuck
-// or invalid anchor in a few seconds.
-#define MAX_CONSECUTIVE_EARLY 50
+#define MAX_EARLY_HOLD_US    5000000LL
+#define LATE_LOG_INTERVAL_US 1000000LL
 
 static const char *TAG = "audio_time";
-// consecutive_early_frames is now a field in audio_timing_t so it resets
-// automatically whenever a new anchor is set.
 
 static uint32_t frame_samples_from_format(const audio_format_t *format) {
   if (format->frame_size > 0) {
@@ -131,7 +123,67 @@ static bool compute_early_us(const audio_timing_t *timing,
   return true;
 }
 
-void audio_timing_init(audio_timing_t *timing, size_t pending_capacity) {
+static void clear_early_hold(audio_timing_t *timing) {
+  timing->held_early_valid = false;
+  timing->held_early_rtp = 0;
+  timing->held_early_since_us = 0;
+}
+
+static bool hold_early_frame(audio_timing_t *timing, uint32_t rtp_timestamp,
+                             int64_t early_us, int buffered_frames) {
+  int64_t now_us = esp_timer_get_time();
+  if (!timing->held_early_valid || timing->held_early_rtp != rtp_timestamp) {
+    timing->held_early_valid = true;
+    timing->held_early_rtp = rtp_timestamp;
+    timing->held_early_since_us = now_us;
+    ESP_LOGD(TAG,
+             "Holding early frame: rtp=%" PRIu32 " early=%.1f ms"
+             " quick_start=%d buffered=%d",
+             rtp_timestamp, (float)early_us / 1000.0f, timing->quick_start,
+             buffered_frames);
+  }
+
+  if (now_us - timing->held_early_since_us <= MAX_EARLY_HOLD_US) {
+    return true;
+  }
+
+  ESP_LOGW(TAG, "Invalidating stuck anchor: rtp=%" PRIu32 " early=%lld ms",
+           rtp_timestamp, early_us / 1000LL);
+  timing->anchor_valid = false;
+  clear_early_hold(timing);
+  return false;
+}
+
+static void log_late_frame(audio_timing_t *timing, int64_t late_us) {
+  int64_t now_us = esp_timer_get_time();
+  if (timing->last_late_log_us != 0 &&
+      now_us - timing->last_late_log_us < LATE_LOG_INTERVAL_US) {
+    timing->suppressed_late_logs++;
+    return;
+  }
+
+  ESP_LOGW(TAG, "Dropping late frame: %lld ms (suppressed=%" PRIu32 ")",
+           late_us / 1000LL, timing->suppressed_late_logs);
+  timing->last_late_log_us = now_us;
+  timing->suppressed_late_logs = 0;
+}
+
+static size_t output_silence(const audio_timing_t *timing,
+                             const audio_format_t *format, int16_t *out,
+                             size_t capacity) {
+  size_t frame_samples = timing->nominal_frame_samples;
+  if (frame_samples == 0 || frame_samples > capacity) {
+    frame_samples = capacity;
+  }
+  size_t channels =
+      (format->channels > 0 && format->channels <= AUDIO_MAX_CHANNELS)
+          ? (size_t)format->channels
+          : AUDIO_MAX_CHANNELS;
+  memset(out, 0, frame_samples * channels * sizeof(int16_t));
+  return frame_samples;
+}
+
+void audio_timing_init(audio_timing_t *timing) {
   if (!timing) {
     return;
   }
@@ -139,13 +191,6 @@ void audio_timing_init(audio_timing_t *timing, size_t pending_capacity) {
   memset(timing, 0, sizeof(*timing));
   timing->output_latency_us = DEFAULT_BUFFER_LATENCY_US;
   timing->playing = true;
-
-  if (pending_capacity > 0) {
-    timing->pending_frame = (uint8_t *)malloc(pending_capacity);
-    if (timing->pending_frame) {
-      timing->pending_frame_capacity = pending_capacity;
-    }
-  }
 }
 
 void audio_timing_reset(audio_timing_t *timing) {
@@ -155,10 +200,10 @@ void audio_timing_reset(audio_timing_t *timing) {
 
   timing->playout_started = false;
   timing->anchor_valid = false;
-  timing->pending_valid = false;
-  timing->pending_frame_len = 0;
   timing->ready_time_us = 0;
-  timing->consecutive_early_frames = 0;
+  clear_early_hold(timing);
+  timing->last_late_log_us = 0;
+  timing->suppressed_late_logs = 0;
   timing->quick_start = false;
   timing->deferred_flush_pending = false;
   timing->flush_until_ts = 0;
@@ -225,9 +270,7 @@ void audio_timing_set_anchor(audio_timing_t *timing,
   timing->anchor_local_time_ns = now_ns;
   timing->ptp_locked = ptp_clock_is_locked();
   timing->anchor_valid = true;
-  // Reset frame counters so pre-buffered audio after a pause/resume or
-  // track skip does not accumulate into the new anchor's counts.
-  timing->consecutive_early_frames = 0;
+  clear_early_hold(timing);
 
   // Compute lead time: how far in the future this anchor's network timestamp
   // is relative to now.  Negative means the anchor is already in the past
@@ -236,7 +279,7 @@ void audio_timing_set_anchor(audio_timing_t *timing,
   int64_t lead_ms = ((int64_t)network_time_ns -
                      (int64_t)(ptp_clock_get_offset_ns() + now_ns)) /
                     1000000LL;
-  ESP_LOGI(
+  ESP_LOGD(
       TAG,
       "Anchor set: rtp=%" PRIu32 " lead=%lld ms ptp_locked=%d quick_start=%d",
       rtp_time, (long long)lead_ms, timing->ptp_locked, timing->quick_start);
@@ -252,10 +295,7 @@ void audio_timing_set_playing(audio_timing_t *timing, bool playing) {
 
   timing->playing = playing;
   if (!playing) {
-    // Discard any partially-pending frame so resume starts cleanly from
-    // the oldest frame in the sorted buffer.
-    timing->pending_valid = false;
-    timing->pending_frame_len = 0;
+    clear_early_hold(timing);
   }
 }
 
@@ -288,7 +328,7 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
   // still applies — if the frame is early, silence is output until its
   // scheduled play time, just like shairport-sync.
   // Normal startup waits for target_buffer_frames to build jitter margin.
-  if (!timing->playout_started && !timing->pending_valid) {
+  if (!timing->playout_started) {
     int required = timing->quick_start ? 1 : (int)timing->target_buffer_frames;
     if (buffered_frames < required) {
       return 0;
@@ -327,31 +367,37 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
   for (int attempt = 0; attempt < MAX_DRAIN_ATTEMPTS; attempt++) {
     size_t item_size = 0;
     void *item = NULL;
-    bool from_pending = false;
 
-    // Get frame from pending or buffer
-    if (timing->pending_valid) {
-      item_size = timing->pending_frame_len;
-      if (item_size < sizeof(audio_frame_header_t)) {
-        timing->pending_valid = false;
-        timing->pending_frame_len = 0;
-        continue;
-      }
-      item = timing->pending_frame;
-      from_pending = true;
-    } else {
-      if (!audio_buffer_take(buffer, &item, &item_size, 0)) {
-        if (stats) {
-          stats->buffer_underruns++;
+    // Inspect the oldest timestamp without removing its slot. Retransmitted
+    // packets can then be inserted ahead of an early future frame while it is
+    // waiting for its playout deadline.
+    uint32_t oldest_rtp = 0;
+    if (audio_buffer_oldest_timestamp(buffer, &oldest_rtp) &&
+        timing->anchor_valid && format->sample_rate > 0) {
+      bool flush_due = timing->deferred_flush_pending &&
+                       (int32_t)(oldest_rtp - timing->flush_until_ts) >= 0;
+      if (!flush_due) {
+        int64_t early_us = 0;
+        if (compute_early_us(timing, format, oldest_rtp, sync_mode,
+                             &early_us) &&
+            early_us > timing_threshold_us &&
+            hold_early_frame(timing, oldest_rtp, early_us, buffered_frames)) {
+          return output_silence(timing, format, out, samples);
         }
-        return 0;
       }
-      buffered_frames = audio_buffer_get_frame_count(buffer);
+    }
 
-      if (item_size < sizeof(audio_frame_header_t)) {
-        audio_buffer_return(buffer, item);
-        continue;
+    if (!audio_buffer_take(buffer, &item, &item_size, 0)) {
+      if (stats) {
+        stats->buffer_underruns++;
       }
+      return 0;
+    }
+    buffered_frames = audio_buffer_get_frame_count(buffer);
+
+    if (item_size < sizeof(audio_frame_header_t)) {
+      audio_buffer_return(buffer, item);
+      continue;
     }
 
     audio_frame_header_t *hdr = (audio_frame_header_t *)item;
@@ -361,24 +407,14 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
 
     // Validate frame
     if (frame_samples == 0 || channels == 0) {
-      if (from_pending) {
-        timing->pending_valid = false;
-        timing->pending_frame_len = 0;
-      } else {
-        audio_buffer_return(buffer, item);
-      }
+      audio_buffer_return(buffer, item);
       continue;
     }
 
     size_t expected_bytes =
         sizeof(*hdr) + frame_samples * channels * sizeof(int16_t);
     if (item_size < expected_bytes) {
-      if (from_pending) {
-        timing->pending_valid = false;
-        timing->pending_frame_len = 0;
-      } else {
-        audio_buffer_return(buffer, item);
-      }
+      audio_buffer_return(buffer, item);
       continue;
     }
 
@@ -396,17 +432,12 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
                  "Deferred flush triggered at ts=%" PRIu32 " (until_ts=%" PRIu32
                  ")",
                  hdr->rtp_timestamp, timing->flush_until_ts);
-        if (from_pending) {
-          timing->pending_valid = false;
-          timing->pending_frame_len = 0;
-        } else {
-          audio_buffer_return(buffer, item);
-        }
+        audio_buffer_return(buffer, item);
         audio_buffer_flush(buffer);
         timing->deferred_flush_pending = false;
         timing->playout_started = false;
         timing->ready_time_us = 0;
-        timing->consecutive_early_frames = 0;
+        clear_early_hold(timing);
         // quick_start so the first frame of the next track starts playing
         // as soon as 1 frame arrives, with normal anchor timing applied.
         timing->quick_start = true;
@@ -418,118 +449,53 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
     //
     // After a seek/flush, anchor-based timing is applied immediately from the
     // first frame — no bypass.  With a stable PTP clock the anchor is
-    // accurate, so early frames are held as pending (silence output) until
-    // their scheduled play time, and late frames are dropped.  This mirrors
-    // shairport-sync's approach and guarantees the first audible sample is
-    // correctly synchronised.
+    // accurate, so early frames remain in timestamp order while silence is
+    // output until their scheduled play time. Late frames are dropped.
     if (timing->anchor_valid && format->sample_rate > 0) {
       int64_t early_us = 0;
       if (compute_early_us(timing, format, hdr->rtp_timestamp, sync_mode,
                            &early_us)) {
         if (early_us > timing_threshold_us) {
-          // Only advance the stuck-anchor counter for NEW frames taken from
-          // the buffer — not for pending re-checks of the same early frame.
-          // A pending frame is re-examined every DMA callback (~8 ms) while
-          // we wait for wall-clock to reach its scheduled play time.  Counting
-          // those re-checks would fire the stuck-anchor detector in
-          // (MAX_CONSECUTIVE_EARLY × 8 ms) = 6 s even for a legitimately
-          // early frame that just needs to wait its pre-buffer depth (~1.5 s).
-          if (!from_pending) {
-            timing->consecutive_early_frames++;
-            // Log the first early frame after each anchor set (shows lead
-            // time before audio starts) and every 50 new frames after that
-            // (confirms the counter only counts real buffer reads, not
-            // pending re-checks).
-            if (timing->consecutive_early_frames == 1) {
-              ESP_LOGI(TAG,
-                       "First early frame: rtp=%" PRIu32 " early=%.1f ms"
-                       " quick_start=%d buffered=%d",
-                       hdr->rtp_timestamp, (float)early_us / 1000.0f,
-                       timing->quick_start, buffered_frames);
-            } else if (timing->consecutive_early_frames % 50 == 0) {
-              ESP_LOGD(TAG, "Early counter: %d/%d early=%.1f ms rtp=%" PRIu32,
-                       timing->consecutive_early_frames, MAX_CONSECUTIVE_EARLY,
-                       (float)early_us / 1000.0f, hdr->rtp_timestamp);
-            }
-          }
-
-          // If we have had an implausibly long run of early frames the anchor
-          // is probably stuck or wrong — give up on it so playback can
-          // continue.  This threshold is high enough (~17 s at 23 ms/frame)
-          // that it never fires during normal pre-buffered-audio scenarios.
-          if (timing->consecutive_early_frames > MAX_CONSECUTIVE_EARLY) {
-            ESP_LOGW(TAG,
-                     "Invalidating stuck anchor: consecutive=%d, early=%lld ms",
-                     timing->consecutive_early_frames, early_us / 1000LL);
-            timing->anchor_valid = false;
-            timing->consecutive_early_frames = 0;
-            // Fall through to play the frame normally
-          } else {
-            // Frame is early — store it as pending and output silence.
-            // The pending frame is re-checked on every subsequent call;
-            // once wall-clock catches up it will be played on time.
-            // This is the normal path for pre-buffered audio after a pause.
-            static int early_count = 0;
-            early_count++;
-            if (early_count % 100 == 1) {
-              ESP_LOGD(TAG,
-                       "Frame too early #%d: %lld ms, buffered=%d, pending=%d",
-                       early_count, early_us / 1000LL, buffered_frames,
-                       timing->pending_valid ? 1 : 0);
-            }
-            if (!from_pending && timing->pending_frame &&
-                item_size <= timing->pending_frame_capacity) {
-              memcpy(timing->pending_frame, item, item_size);
-              timing->pending_frame_len = item_size;
-              timing->pending_valid = true;
+          if (hold_early_frame(timing, hdr->rtp_timestamp, early_us,
+                               buffered_frames)) {
+            if (!audio_buffer_requeue(buffer, item)) {
+              ESP_LOGE(TAG, "Failed to restore early frame to sorted buffer");
               audio_buffer_return(buffer, item);
             }
-            memset(out, 0, samples * channels * sizeof(int16_t));
-            return samples;
+            return output_silence(timing, format, out, samples);
           }
         } else if (early_us < -timing_threshold_us) {
-          // Reset consecutive early counter on late/normal frames
-          timing->consecutive_early_frames = 0;
+          clear_early_hold(timing);
 
           // Late frame — drop it and continue draining within the SAME call.
           // The 256-attempt drain loop chews through stale frames at zero
           // wall-time cost, skipping past arbitrarily many stale frames in
           // one pass without the DMA ever idling.
-          ESP_LOGW(TAG, "Dropping late frame: %lld ms", -early_us / 1000LL);
+          log_late_frame(timing, -early_us);
           if (stats) {
             stats->late_frames++;
           }
-          if (from_pending) {
-            timing->pending_valid = false;
-            timing->pending_frame_len = 0;
-          } else {
-            audio_buffer_return(buffer, item);
-          }
+          audio_buffer_return(buffer, item);
           continue;
         }
       }
     }
 
-    // Frame is on time (or anchor-invalid) — reset counter.
-    timing->consecutive_early_frames = 0;
+    // Frame is on time (or anchor-invalid).
+    clear_early_hold(timing);
+    uint32_t played_rtp = hdr->rtp_timestamp;
 
     // Copy PCM data to output
     memcpy(out, pcm, frame_samples * channels * sizeof(int16_t));
 
-    // Cleanup
-    if (from_pending) {
-      timing->pending_valid = false;
-      timing->pending_frame_len = 0;
-    } else {
-      audio_buffer_return(buffer, item);
-    }
+    audio_buffer_return(buffer, item);
 
     if (!timing->playout_started) {
       timing->playout_started = true;
       bool was_quick = timing->quick_start;
       timing->quick_start = false;
       ESP_LOGI(TAG, "Playout started%s: rtp=%" PRIu32,
-               was_quick ? " (quick_start)" : "", hdr->rtp_timestamp);
+               was_quick ? " (quick_start)" : "", played_rtp);
     }
 
     return frame_samples;

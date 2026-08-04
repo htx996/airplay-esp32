@@ -2,6 +2,7 @@
 
 #include "esp_err.h"
 #include "esp_http_server.h"
+#include <stdbool.h>
 
 /**
  * WebSocket-based log streaming.
@@ -24,3 +25,16 @@ esp_err_t log_stream_init(void);
  * and start the broadcast task.
  */
 esp_err_t log_stream_register(httpd_handle_t server);
+
+/**
+ * Enable or disable capture into the Web log ring buffer.
+ *
+ * UART output is unaffected. The ring buffer is cleared whenever this is
+ * called, and the state is intentionally not persisted across restarts.
+ */
+esp_err_t log_stream_set_enabled(bool enabled);
+
+/**
+ * Return whether Web log capture is currently enabled.
+ */
+bool log_stream_is_enabled(void);

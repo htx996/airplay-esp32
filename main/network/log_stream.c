@@ -26,8 +26,8 @@
 
 #define MAX_WS_CLIENTS        3
 #define BROADCAST_TASK_STACK  4096
-#define BROADCAST_INTERVAL_MS 100
-#define MAX_SEND_CHUNK        1024
+#define BROADCAST_INTERVAL_MS 200
+#define MAX_SEND_CHUNK        2048
 
 static char *s_ring;
 static volatile size_t s_head; /* next write position  */
@@ -40,6 +40,7 @@ static int s_client_count;
 static SemaphoreHandle_t s_client_mutex;
 
 static vprintf_like_t s_orig_vprintf;
+static volatile bool s_capture_enabled;
 
 /* ------------------------------------------------------------------ */
 /*  Ring buffer helpers (protected by s_mutex)                         */
@@ -77,27 +78,33 @@ static size_t ring_read(char *buf, size_t max) {
 /* ------------------------------------------------------------------ */
 
 static int log_vprintf_hook(const char *fmt, va_list args) {
-  /* Always print to UART first. */
-  int ret = s_orig_vprintf(fmt, args);
+  /* A va_list may only be consumed once. Keep independent UART/ring copies. */
+  va_list uart_args;
+  va_copy(uart_args, args);
+  int ret = s_orig_vprintf(fmt, uart_args);
+  va_end(uart_args);
 
-  /* Format into a stack buffer and push to ring. */
-  char buf[256];
-  va_list copy;
-  va_copy(copy, args);
-  int len = vsnprintf(buf, sizeof(buf), fmt, copy);
-  va_end(copy);
-
-  if (len > 0) {
-    if ((size_t)len >= sizeof(buf)) {
-      len = sizeof(buf) - 1;
-    }
-    if (xSemaphoreTake(s_mutex, 0) == pdTRUE) {
-      ring_write(buf, (size_t)len);
-      xSemaphoreGive(s_mutex);
-    }
-    /* If the mutex is held we silently drop — better than blocking a log call.
-     */
+  if (!s_capture_enabled) {
+    return ret;
   }
+
+  /* Skip the second formatting pass when the ring is busy. */
+  if (xSemaphoreTake(s_mutex, 0) == pdTRUE) {
+    char buf[256];
+    va_list ring_args;
+    va_copy(ring_args, args);
+    int len = vsnprintf(buf, sizeof(buf), fmt, ring_args);
+    va_end(ring_args);
+
+    if (len > 0) {
+      if ((size_t)len >= sizeof(buf)) {
+        len = sizeof(buf) - 1;
+      }
+      ring_write(buf, (size_t)len);
+    }
+    xSemaphoreGive(s_mutex);
+  }
+  /* If the mutex is held we silently drop instead of blocking audio tasks. */
   return ret;
 }
 
@@ -105,16 +112,44 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
 /*  WebSocket handler                                                  */
 /* ------------------------------------------------------------------ */
 
+static bool client_registered_locked(int fd) {
+  for (int i = 0; i < s_client_count; i++) {
+    if (s_clients[i] == fd) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void remove_client_fd(int fd) {
+  if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    return;
+  }
+
+  for (int i = 0; i < s_client_count; i++) {
+    if (s_clients[i] == fd) {
+      s_clients[i] = s_clients[s_client_count - 1];
+      s_client_count--;
+      break;
+    }
+  }
+  xSemaphoreGive(s_client_mutex);
+}
+
 static esp_err_t ws_log_handler(httpd_req_t *req) {
   if (req->method == HTTP_GET) {
     /* Handshake — register this socket. */
     int fd = httpd_req_to_sockfd(req);
     if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      if (s_client_count < MAX_WS_CLIENTS) {
+      if (client_registered_locked(fd)) {
+        xSemaphoreGive(s_client_mutex);
+        return ESP_OK;
+      } else if (s_client_count < MAX_WS_CLIENTS) {
         s_clients[s_client_count++] = fd;
+        int total = s_client_count;
         xSemaphoreGive(s_client_mutex);
         ESP_LOGI("log_stream", "WebSocket client connected (fd=%d, total=%d)",
-                 fd, s_client_count);
+                 fd, total);
       } else {
         xSemaphoreGive(s_client_mutex);
         ESP_LOGW("log_stream", "Max WebSocket clients reached, rejecting fd=%d",
@@ -129,29 +164,37 @@ static esp_err_t ws_log_handler(httpd_req_t *req) {
   }
 
   /* We only stream logs out; ignore any incoming frames. */
-  httpd_ws_frame_t frame = {.type = HTTPD_WS_TYPE_TEXT};
-  return httpd_ws_recv_frame(req, &frame, 0);
+  int fd = httpd_req_to_sockfd(req);
+  httpd_ws_frame_t frame = {0};
+  esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
+  if (err != ESP_OK || frame.type == HTTPD_WS_TYPE_CLOSE) {
+    remove_client_fd(fd);
+  }
+  return err;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Broadcast task                                                     */
 /* ------------------------------------------------------------------ */
 
-static void remove_client(int index) {
-  if (index < s_client_count - 1) {
-    s_clients[index] = s_clients[s_client_count - 1];
-  }
-  s_client_count--;
-}
-
 static void broadcast_task(void *arg) {
   (void)arg;
   char buf[MAX_SEND_CHUNK];
+  int clients[MAX_WS_CLIENTS];
 
   while (1) {
-    vTaskDelay(pdMS_TO_TICKS(BROADCAST_INTERVAL_MS));
+    vTaskDelay(pdMS_TO_TICKS(s_capture_enabled ? BROADCAST_INTERVAL_MS : 1000));
+    if (!s_capture_enabled) {
+      continue;
+    }
 
-    if (s_client_count == 0) {
+    int client_count = 0;
+    if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      client_count = s_client_count;
+      memcpy(clients, s_clients, (size_t)client_count * sizeof(clients[0]));
+      xSemaphoreGive(s_client_mutex);
+    }
+    if (client_count == 0) {
       continue;
     }
 
@@ -163,6 +206,9 @@ static void broadcast_task(void *arg) {
     if (len == 0) {
       continue;
     }
+    if (!s_capture_enabled) {
+      continue;
+    }
 
     httpd_ws_frame_t frame = {
         .type = HTTPD_WS_TYPE_TEXT,
@@ -170,17 +216,19 @@ static void broadcast_task(void *arg) {
         .len = len,
     };
 
-    if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      for (int i = s_client_count - 1; i >= 0; i--) {
-        esp_err_t err =
-            httpd_ws_send_frame_async(s_server, s_clients[i], &frame);
-        if (err != ESP_OK) {
-          ESP_LOGW("log_stream", "Dropping WebSocket client fd=%d: %s",
-                   s_clients[i], esp_err_to_name(err));
-          remove_client(i);
-        }
+    for (int i = 0; i < client_count; i++) {
+      if (!s_capture_enabled) {
+        break;
       }
-      xSemaphoreGive(s_client_mutex);
+      int fd = clients[i];
+      esp_err_t err = ESP_ERR_INVALID_STATE;
+      if (httpd_ws_get_fd_info(s_server, fd) ==
+          HTTPD_WS_CLIENT_WEBSOCKET) {
+        err = httpd_ws_send_data(s_server, fd, &frame);
+      }
+      if (err != ESP_OK) {
+        remove_client_fd(fd);
+      }
     }
   }
 }
@@ -207,6 +255,7 @@ esp_err_t log_stream_init(void) {
 
   s_head = s_tail = 0;
   s_client_count = 0;
+  s_capture_enabled = false;
 
   s_client_mutex = xSemaphoreCreateMutex();
   if (!s_client_mutex) {
@@ -218,6 +267,30 @@ esp_err_t log_stream_init(void) {
 
   return ESP_OK;
 }
+
+esp_err_t log_stream_set_enabled(bool enabled) {
+  if (!s_mutex) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  bool previous = s_capture_enabled;
+  if (!enabled) {
+    s_capture_enabled = false;
+  }
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    s_capture_enabled = previous;
+    return ESP_ERR_TIMEOUT;
+  }
+
+  s_head = s_tail = 0;
+  if (enabled) {
+    s_capture_enabled = true;
+  }
+  xSemaphoreGive(s_mutex);
+  return ESP_OK;
+}
+
+bool log_stream_is_enabled(void) { return s_capture_enabled; }
 
 esp_err_t log_stream_register(httpd_handle_t server) {
   s_server = server;

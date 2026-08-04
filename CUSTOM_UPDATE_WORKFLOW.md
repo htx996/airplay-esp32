@@ -1,80 +1,47 @@
 # Custom Update Workflow
 
-本仓库当前采用两条本地分支分工：
+本仓库以作者 `origin/main` 为上游，并在 `custom-portal-gpio-zh` 分支维护中文门户、运行时 GPIO、双 OTA、软件 EQ、元数据开关和配网恢复逻辑。
 
-- `custom-portal-gpio-zh`
-  用于长期维护源码改动，例如中文 AP 页面、GPIO 运行时配置等
-- `release-20260525`
-  用于保存当前生成的固件交付物
-
-分支名都可以自定义，后续也可以改名。
-
-## 作者更新后怎么同步
-
-先切回源码维护分支：
+## 同步作者更新
 
 ```bash
-git checkout custom-portal-gpio-zh
-```
-
-拉取作者最新代码：
-
-```bash
-git fetch origin
-```
-
-同步作者更新，二选一：
-
-```bash
+git switch custom-portal-gpio-zh
+git fetch origin --tags --prune
 git merge origin/main
 ```
 
-或者：
+不要直接用作者文件覆盖整个自定义分支。发生冲突时，优先保留作者的 AirPlay、音频时序、解码和板级更新，再重新接入自定义网页与运行时配置。
+
+同步后检查分支关系：
 
 ```bash
-git rebase origin/main
+git rev-list --left-right --count origin/main...HEAD
+git diff --name-status origin/main...HEAD
 ```
 
-如果有冲突，处理完冲突后重新编译验证。
-
-## 什么时候重新做发布包
-
-当以下任一情况发生后，建议重新生成发布固件：
-
-- 作者更新了源码
-- 你修改了页面、GPIO、板级逻辑
-- 你切换了目标板型或分区方案
-
-常用构建命令：
+## ESP32-S3 N16R8 构建
 
 ```bash
-/Users/han/.platformio/penv/bin/pio run -e squeezeamp -e esparagus-audio-brick
-/Users/han/.platformio/penv/bin/pio run -e squeezeamp -e esparagus-audio-brick -t buildfs
+/Users/han/.platformio/penv/bin/pio run -e esp32s3
+/Users/han/.platformio/penv/bin/pio run -e esp32s3 -t buildfs
+python3 -m unittest discover -s tests -v
 ```
 
-## 重新整理 release 的建议流程
+应用 OTA 使用 `.pio/build/esp32s3/firmware.bin`，网页 OTA 使用 `.pio/build/esp32s3/spiffs.bin`。16MB 全量包必须按当前分区表合并，并校验最终大小为 `16777216` 字节。
 
-如果要重新发布固件，建议新建一个新的发布分支或 tag，而不是把二进制文件直接塞进源码维护分支。
+## 必须保留的自定义功能
 
-示例：
+- 中文 AP 配网页面及当前文案和布局
+- GPIO 运行时配置与 `-1` 禁用
+- Firmware 与 SPIFFS 双 OTA
+- 五次通断电清除 Wi-Fi
+- STA 自动重连与 AP 配网入口
+- 软件 EQ 与 TAS58XX 硬件 EQ
+- LED 亮度和 AirPlay 元数据开关
+- HomePod 型号标识
 
-```bash
-git checkout custom-portal-gpio-zh
-git checkout -b release-YYYYMMDD
-```
+## 发布文件
 
-然后把新的 `release/` 内容提交到这个发布分支。
+本地构建产物放在 `release/`。若要提交二进制文件，使用独立发布分支或 GitHub Release，避免把每次构建产生的固件混入源码提交。
 
-## 可选改名
-
-如果你想改源码维护分支名：
-
-```bash
-git branch -m 新分支名
-```
-
-如果你想改发布分支名：
-
-```bash
-git branch -m 旧发布分支名 新发布分支名
-```
+分支名可以自定义；改名后同时更新本文档和自动化脚本中的分支引用。

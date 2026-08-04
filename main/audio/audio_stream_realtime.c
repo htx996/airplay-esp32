@@ -19,8 +19,8 @@
 #define RTP_HEADER_SIZE          12
 #define AUDIO_RECV_STACK_SIZE    12288
 #define AUDIO_CTRL_STACK_SIZE    4096
-#define RESEND_WINDOW_BITS       64
-#define RESEND_RETRY_INTERVAL_US 250000 // Match common RAOP resend cadence
+#define RESEND_WINDOW_BITS       AUDIO_RESEND_WINDOW_BITS
+#define RESEND_RETRY_INTERVAL_US 50000
 #define RESEND_ERROR_BACKOFF_US  300000 // Backoff after sendto failure
 #define MAX_RESEND_GAP           RESEND_WINDOW_BITS
 
@@ -83,24 +83,64 @@ static const uint8_t *parse_rtp(const uint8_t *packet, size_t len,
   return packet + header_len;
 }
 
-static uint64_t resend_mask_for_count(uint16_t count) {
-  return count >= RESEND_WINDOW_BITS ? UINT64_MAX : ((1ULL << count) - 1ULL);
+static bool resend_mask_empty(const audio_receiver_state_t *state) {
+  for (size_t i = 0; i < AUDIO_RESEND_WINDOW_WORDS; i++) {
+    if (state->resend_missing_mask[i] != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool resend_bit_is_set(const audio_receiver_state_t *state,
+                              uint16_t offset) {
+  size_t word = offset / 64;
+  uint16_t bit = offset % 64;
+  return (state->resend_missing_mask[word] & (1ULL << bit)) != 0;
+}
+
+static void resend_bit_set(audio_receiver_state_t *state, uint16_t offset) {
+  size_t word = offset / 64;
+  uint16_t bit = offset % 64;
+  state->resend_missing_mask[word] |= 1ULL << bit;
+}
+
+static void resend_bit_clear(audio_receiver_state_t *state, uint16_t offset) {
+  size_t word = offset / 64;
+  uint16_t bit = offset % 64;
+  state->resend_missing_mask[word] &= ~(1ULL << bit);
+}
+
+static void resend_set_range(audio_receiver_state_t *state, uint16_t offset,
+                             uint16_t count) {
+  for (uint16_t i = 0; i < count; i++) {
+    resend_bit_set(state, (uint16_t)(offset + i));
+  }
+}
+
+static void resend_shift_right_one(audio_receiver_state_t *state) {
+  for (size_t i = 0; i < AUDIO_RESEND_WINDOW_WORDS; i++) {
+    uint64_t carry = (i + 1 < AUDIO_RESEND_WINDOW_WORDS)
+                         ? (state->resend_missing_mask[i + 1] & 1ULL) << 63
+                         : 0;
+    state->resend_missing_mask[i] =
+        (state->resend_missing_mask[i] >> 1) | carry;
+  }
 }
 
 static void resend_slide_window(audio_receiver_state_t *state) {
-  while (state->resend_missing_mask != 0 &&
-         (state->resend_missing_mask & 1ULL) == 0) {
-    state->resend_missing_mask >>= 1;
+  while (!resend_mask_empty(state) && !resend_bit_is_set(state, 0)) {
+    resend_shift_right_one(state);
     state->resend_window_first++;
   }
 
-  if (state->resend_missing_mask == 0) {
+  if (resend_mask_empty(state)) {
     state->resend_last_request_time_us = 0;
   }
 }
 
 static bool resend_mark_received(audio_receiver_state_t *state, uint16_t seq) {
-  if (state->resend_missing_mask == 0) {
+  if (resend_mask_empty(state)) {
     return false;
   }
 
@@ -109,12 +149,11 @@ static bool resend_mark_received(audio_receiver_state_t *state, uint16_t seq) {
     return false;
   }
 
-  uint64_t bit = 1ULL << offset;
-  if ((state->resend_missing_mask & bit) == 0) {
+  if (!resend_bit_is_set(state, offset)) {
     return false;
   }
 
-  state->resend_missing_mask &= ~bit;
+  resend_bit_clear(state, offset);
   resend_slide_window(state);
   return true;
 }
@@ -125,43 +164,44 @@ static void resend_track_missing(audio_receiver_state_t *state,
     return;
   }
 
-  if (state->resend_missing_mask == 0) {
+  if (resend_mask_empty(state)) {
     state->resend_window_first = first_seq;
-    state->resend_missing_mask = resend_mask_for_count(count);
+    memset(state->resend_missing_mask, 0, sizeof(state->resend_missing_mask));
+    resend_set_range(state, 0, count);
     return;
   }
 
   uint16_t offset = (uint16_t)(first_seq - state->resend_window_first);
   if (offset >= RESEND_WINDOW_BITS || offset + count > RESEND_WINDOW_BITS) {
-    // A newer gap is outside the small recovery window; abandon stale holes.
+    // A newer gap is outside the recovery window; prefer the newest packets,
+    // whose playout deadlines are still reachable.
     state->resend_window_first = first_seq;
-    state->resend_missing_mask = resend_mask_for_count(count);
+    memset(state->resend_missing_mask, 0, sizeof(state->resend_missing_mask));
+    resend_set_range(state, 0, count);
     return;
   }
 
-  state->resend_missing_mask |= resend_mask_for_count(count) << offset;
+  resend_set_range(state, offset, count);
 }
 
 static bool resend_next_range(const audio_receiver_state_t *state,
                               uint16_t *first_seq, uint16_t *count) {
-  if (state->resend_missing_mask == 0 || !first_seq || !count) {
+  if (resend_mask_empty(state) || !first_seq || !count) {
     return false;
   }
 
-  uint64_t mask = state->resend_missing_mask;
-  uint16_t first = state->resend_window_first;
-  while ((mask & 1ULL) == 0) {
-    mask >>= 1;
-    first++;
+  uint16_t offset = 0;
+  while (offset < RESEND_WINDOW_BITS && !resend_bit_is_set(state, offset)) {
+    offset++;
   }
 
   uint16_t range_count = 0;
-  while ((mask & 1ULL) != 0 && range_count < RESEND_WINDOW_BITS) {
+  while (offset + range_count < RESEND_WINDOW_BITS &&
+         resend_bit_is_set(state, (uint16_t)(offset + range_count))) {
     range_count++;
-    mask >>= 1;
   }
 
-  *first_seq = first;
+  *first_seq = (uint16_t)(state->resend_window_first + offset);
   *count = range_count;
   return range_count > 0;
 }
@@ -245,13 +285,18 @@ static bool track_regular_rtp_sequence(audio_receiver_state_t *state,
 
   if (delta > 0) {
     uint16_t gap = (uint16_t)delta;
+    state->stats.packets_dropped += gap;
     if (gap <= MAX_RESEND_GAP) {
-      state->stats.packets_dropped += gap;
       resend_track_missing(state, expected_seq, gap);
       resend_request_range(state, expected_seq, gap);
     } else {
-      ESP_LOGD(TAG, "RTP gap too large for resend: seq=%u expected=%u gap=%u",
-               seq, expected_seq, gap);
+      uint16_t recent_first = (uint16_t)(seq - MAX_RESEND_GAP);
+      resend_track_missing(state, recent_first, MAX_RESEND_GAP);
+      resend_request_range(state, recent_first, MAX_RESEND_GAP);
+      ESP_LOGD(TAG,
+               "RTP gap exceeds resend window: seq=%u expected=%u gap=%u, "
+               "keeping latest %u packets from seq=%u",
+               seq, expected_seq, gap, MAX_RESEND_GAP, recent_first);
     }
     state->stats.last_seq = seq;
     return true;
@@ -533,7 +578,7 @@ static esp_err_t realtime_start(audio_stream_t *stream, uint16_t port) {
   }
   // Keep the receive loop awake so resend_retry_if_due() can repeat NACKs
   // even when no fresh RTP packets arrive.
-  struct timeval tv = {.tv_sec = 0, .tv_usec = 100000};
+  struct timeval tv = {.tv_sec = 0, .tv_usec = 50000};
   setsockopt(state->data_socket, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
   state->data_port = bound_port;
 

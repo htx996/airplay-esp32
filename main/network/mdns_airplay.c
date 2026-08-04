@@ -37,6 +37,21 @@ static const char *TAG = "mdns_airplay";
 // AppleTV3,2 = Apple TV, AudioAccessory1,1 = HomePod (speaker)
 #define AIRPLAY_MODEL "AudioAccessory1,1"
 
+static void format_raop_service_name(char *service_name, size_t len,
+                                     const char *device_name) {
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(service_name, len, "%02X%02X%02X%02X%02X%02X@%s", mac[0], mac[1],
+           mac[2], mac[3], mac[4], mac[5], device_name);
+}
+
+static void format_mdns_hostname(char *hostname, size_t len) {
+  uint8_t mac[6];
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(hostname, len, "airplay-%02x%02x%02x%02x%02x%02x", mac[0], mac[1],
+           mac[2], mac[3], mac[4], mac[5]);
+}
+
 void mdns_airplay_init(void) {
   char mac_str[18];
   char device_id[18];
@@ -44,6 +59,7 @@ void mdns_airplay_init(void) {
   char service_name[80];
   char pk_str[65]; // 32 bytes = 64 hex chars + null
   char device_name[65];
+  char hostname[32];
 
   // Get device name from settings
   settings_get_device_name(device_name, sizeof(device_name));
@@ -62,17 +78,15 @@ void mdns_airplay_init(void) {
   snprintf(features_str, sizeof(features_str), "0x%X,0x%X", AIRPLAY_FEATURES_LO,
            AIRPLAY_FEATURES_HI);
 
-  // Create service name for RAOP: <mac>@<name>
-  uint8_t mac[6];
-  esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  snprintf(service_name, sizeof(service_name), "%02X%02X%02X%02X%02X%02X@%s",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], device_name);
+  // Create service name for RAOP: <mac>@<name>.
+  format_raop_service_name(service_name, sizeof(service_name), device_name);
+  format_mdns_hostname(hostname, sizeof(hostname));
 
   // Initialize mDNS
   ESP_ERROR_CHECK(mdns_init());
 
   // Set hostname
-  ESP_ERROR_CHECK(mdns_hostname_set(device_name));
+  ESP_ERROR_CHECK(mdns_hostname_set(hostname));
 
 #ifndef CONFIG_AIRPLAY_FORCE_V1
   // ========================================
@@ -152,4 +166,32 @@ void mdns_airplay_init(void) {
     ESP_LOGE(TAG, "Failed to add _raop._tcp service: %s",
              esp_err_to_name(err_raop));
   }
+}
+
+esp_err_t mdns_airplay_update_name(const char *device_name) {
+  if (!device_name || device_name[0] == '\0') {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  esp_err_t first_error = ESP_OK;
+#ifndef CONFIG_AIRPLAY_FORCE_V1
+  esp_err_t err =
+      mdns_service_instance_name_set("_airplay", "_tcp", device_name);
+  if (err != ESP_OK) {
+    first_error = err;
+  }
+#endif
+
+  char service_name[80];
+  format_raop_service_name(service_name, sizeof(service_name), device_name);
+  esp_err_t raop_err =
+      mdns_service_instance_name_set("_raop", "_tcp", service_name);
+  if (raop_err != ESP_OK && first_error == ESP_OK) {
+    first_error = raop_err;
+  }
+
+  if (first_error == ESP_OK) {
+    ESP_LOGI(TAG, "AirPlay name reannounced: %s", device_name);
+  }
+  return first_error;
 }

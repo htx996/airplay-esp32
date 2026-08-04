@@ -3,15 +3,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
 
 #include "wifi.h"
+#include "wifi_reconnect_policy.h"
 #include "settings.h"
 
 static const char *TAG = "wifi";
@@ -21,30 +24,66 @@ static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
 
-// Re-enable AP after this many consecutive failures
-#define AP_REENABLE_THRESHOLD 5
 // lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
 #define DHCP_HOSTNAME_MAX_LEN 31
+#define WIFI_CONNECT_WATCHDOG_MS 15000U
 
-static int s_retry_num = 0;
+static uint32_t s_retry_num = 0;
 static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static bool s_wifi_initialized = false;
+static bool s_wifi_started = false;
 static bool s_sta_connected = false;
 static bool s_bssid_set = false;
+static bool s_connect_worker_running = false;
+static uint32_t s_wifi_generation = 0;
+static uint32_t s_connect_worker_generation = 0;
+static bool s_fallback_ap_active = false;
+static bool s_manual_ap_active = false;
 static esp_timer_handle_t s_retry_timer = NULL;
+static SemaphoreHandle_t s_scan_mutex = NULL;
+static SemaphoreHandle_t s_ap_state_mutex = NULL;
+static portMUX_TYPE s_wifi_state_lock = portMUX_INITIALIZER_UNLOCKED;
 
 // Saved AP config from init, used to re-enable AP without duplication
 static wifi_config_t s_ap_config;
 
 static void schedule_retry(void);
-static void wifi_select_best_ap(const char *ssid);
+static void arm_retry_timer(uint32_t delay_ms, const char *reason);
+static esp_err_t wifi_enable_ap_mode_internal(bool manual);
+static void wifi_disable_fallback_ap_after_recovery(void);
+static esp_err_t wifi_connect_serialized(uint32_t generation);
+static esp_err_t wifi_select_best_ap(const char *ssid);
 static void scan_and_connect_task(void *arg);
 
 static bool sta_config_has_ssid(void) {
   wifi_config_t cfg;
   return esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK &&
          strlen((char *)cfg.sta.ssid) > 0;
+}
+
+static bool connect_worker_is_current(uint32_t generation) {
+  portENTER_CRITICAL(&s_wifi_state_lock);
+  bool current = s_wifi_started && generation == s_wifi_generation;
+  portEXIT_CRITICAL(&s_wifi_state_lock);
+  return current;
+}
+
+static void finish_connect_worker(uint32_t generation) {
+  portENTER_CRITICAL(&s_wifi_state_lock);
+  if (s_connect_worker_running &&
+      s_connect_worker_generation == generation) {
+    s_connect_worker_running = false;
+  }
+  portEXIT_CRITICAL(&s_wifi_state_lock);
+}
+
+static void invalidate_connect_workers(void) {
+  portENTER_CRITICAL(&s_wifi_state_lock);
+  s_wifi_generation++;
+  s_connect_worker_running = false;
+  s_connect_worker_generation = s_wifi_generation;
+  portEXIT_CRITICAL(&s_wifi_state_lock);
 }
 
 static void wifi_clear_bssid_lock(void) {
@@ -62,15 +101,27 @@ static void wifi_clear_bssid_lock(void) {
 }
 
 static void start_scan_connect_task(const char *task_name) {
-  if (xTaskCreate(scan_and_connect_task, task_name, 4096, NULL, 3, NULL) !=
-      pdPASS) {
-    ESP_LOGW(TAG, "Failed to create %s task; reconnecting directly",
-             task_name);
-    esp_err_t err = esp_wifi_connect();
-    if (err != ESP_OK && err != ESP_ERR_WIFI_CONN) {
-      ESP_LOGW(TAG, "Direct reconnect failed: %s", esp_err_to_name(err));
-      schedule_retry();
-    }
+  if (!s_wifi_started || s_sta_connected || !sta_config_has_ssid()) {
+    return;
+  }
+
+  portENTER_CRITICAL(&s_wifi_state_lock);
+  if (s_connect_worker_running) {
+    portEXIT_CRITICAL(&s_wifi_state_lock);
+    ESP_LOGD(TAG, "Connect worker already running; keeping retry armed");
+    schedule_retry();
+    return;
+  }
+  s_connect_worker_running = true;
+  uint32_t generation = s_wifi_generation;
+  s_connect_worker_generation = generation;
+  portEXIT_CRITICAL(&s_wifi_state_lock);
+
+  if (xTaskCreate(scan_and_connect_task, task_name, 4096,
+                  (void *)(uintptr_t)generation, 3, NULL) != pdPASS) {
+    finish_connect_worker(generation);
+    ESP_LOGW(TAG, "Failed to create %s task", task_name);
+    schedule_retry();
   }
 }
 
@@ -111,32 +162,36 @@ void wifi_set_hostname(const char *device_name) {
 }
 
 static void retry_timer_callback(void *arg) {
-  if (!s_sta_connected) {
-    ESP_LOGI(TAG, "Retry timer fired, scanning and reconnecting (attempt %d)...",
-             s_retry_num + 1);
+  (void)arg;
+  if (s_wifi_started && !s_sta_connected && sta_config_has_ssid()) {
+    ESP_LOGI(TAG, "Retry timer fired (next attempt %lu)",
+             (unsigned long)(s_retry_num + 1U));
     start_scan_connect_task("wifi_retry");
   }
 }
 
-static void schedule_retry(void) {
-  // Exponential backoff: 5s, 10s, 20s, 30s (max)
-  int delay_s = 5;
-  if (s_retry_num > AP_REENABLE_THRESHOLD) {
-    int backoff_count = s_retry_num - AP_REENABLE_THRESHOLD;
-    delay_s = 5 * (1 << (backoff_count > 3 ? 3 : backoff_count));
-    if (delay_s > 30) {
-      delay_s = 30;
-    }
+static void arm_retry_timer(uint32_t delay_ms, const char *reason) {
+  if (!s_retry_timer || !s_wifi_started || s_sta_connected ||
+      !sta_config_has_ssid()) {
+    return;
   }
-  ESP_LOGI(TAG, "Scheduling retry in %d seconds", delay_s);
+
   if (esp_timer_is_active(s_retry_timer)) {
     esp_timer_stop(s_retry_timer);
   }
-  esp_err_t err =
-      esp_timer_start_once(s_retry_timer, (uint64_t)delay_s * 1000000);
+
+  ESP_LOGI(TAG, "%s in %lu ms", reason, (unsigned long)delay_ms);
+  esp_err_t err = esp_timer_start_once(s_retry_timer,
+                                       (uint64_t)delay_ms * 1000ULL);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Failed to start retry timer: %s", esp_err_to_name(err));
   }
+}
+
+static void schedule_retry(void) {
+  uint32_t jitter_ms = esp_random() % 1001U;
+  uint32_t delay_ms = wifi_reconnect_delay_ms(s_retry_num, jitter_ms);
+  arm_retry_timer(delay_ms, "Scheduling STA retry");
 }
 
 static void resume_retry_after_user_scan(bool should_resume) {
@@ -148,16 +203,27 @@ static void resume_retry_after_user_scan(bool should_resume) {
   schedule_retry();
 }
 
-esp_err_t wifi_enable_ap_mode(void) {
+static esp_err_t wifi_enable_ap_mode_internal(bool manual) {
   if (!s_wifi_initialized) {
     wifi_init_apsta(NULL, NULL);
-    return ESP_OK;
+  }
+  if (!s_ap_state_mutex ||
+      xSemaphoreTake(s_ap_state_mutex, pdMS_TO_TICKS(10000)) != pdTRUE) {
+    return ESP_ERR_TIMEOUT;
+  }
+
+  bool previous_owner =
+      manual ? s_manual_ap_active : s_fallback_ap_active;
+  if (manual) {
+    s_manual_ap_active = true;
+  } else {
+    s_fallback_ap_active = true;
   }
 
   wifi_mode_t mode;
   esp_err_t err = esp_wifi_get_mode(&mode);
   if (err != ESP_OK) {
-    return err;
+    goto fail;
   }
 
   if (!s_ap_netif) {
@@ -165,95 +231,221 @@ esp_err_t wifi_enable_ap_mode(void) {
   }
 
   if (mode != WIFI_MODE_APSTA) {
-    ESP_LOGI(TAG, "Re-enabling AP mode for configuration access");
+    ESP_LOGI(TAG, "%s AP+STA mode",
+             manual ? "Enabling manual" : "Enabling fallback");
     err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (err != ESP_OK) {
-      return err;
+      goto fail;
     }
   } else {
     ESP_LOGI(TAG, "AP mode already active, refreshing AP config");
   }
 
-  return esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
+  err = esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
+  if (err != ESP_OK) {
+    goto fail;
+  }
+
+  if (!s_wifi_started) {
+    s_wifi_started = true;
+    err = esp_wifi_start();
+    if (err != ESP_OK) {
+      s_wifi_started = false;
+      goto fail;
+    }
+  }
+
+  // GOT_IP may have arrived while AP+STA was being enabled. Close only an
+  // automatic fallback; a manual AP request owns the mode and remains active.
+  if (!manual && s_sta_connected && !s_manual_ap_active) {
+    err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err == ESP_OK) {
+      s_fallback_ap_active = false;
+    }
+  }
+  xSemaphoreGive(s_ap_state_mutex);
+  return err;
+
+fail:
+  if (manual) {
+    s_manual_ap_active = previous_owner;
+  } else {
+    s_fallback_ap_active = previous_owner;
+  }
+  xSemaphoreGive(s_ap_state_mutex);
+  return err;
+}
+
+static void wifi_disable_fallback_ap_after_recovery(void) {
+  if (!s_ap_state_mutex ||
+      xSemaphoreTake(s_ap_state_mutex, pdMS_TO_TICKS(10000)) != pdTRUE) {
+    ESP_LOGW(TAG, "Timed out waiting to close fallback AP");
+    return;
+  }
+
+  wifi_mode_t mode;
+  if (s_fallback_ap_active && !s_manual_ap_active &&
+      esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_APSTA) {
+    ESP_LOGI(TAG, "STA recovered; disabling fallback AP");
+    esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (mode_err == ESP_OK) {
+      s_fallback_ap_active = false;
+    } else {
+      ESP_LOGW(TAG, "Failed to disable fallback AP: %s",
+               esp_err_to_name(mode_err));
+    }
+  }
+  xSemaphoreGive(s_ap_state_mutex);
+}
+
+esp_err_t wifi_enable_ap_mode(void) {
+  esp_err_t err = wifi_enable_ap_mode_internal(true);
+  if (err == ESP_OK) {
+    s_manual_ap_active = true;
+  }
+  return err;
 }
 
 static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data) {
   if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-    // Defer scan+connect to a separate task — the blocking scan uses too
-    // much stack to run inside the sys_evt event loop (2–4 KB).
-    start_scan_connect_task("wifi_start");
+    if (sta_config_has_ssid()) {
+      start_scan_connect_task("wifi_start");
+    } else {
+      ESP_LOGI(TAG, "No saved WiFi credentials; AP provisioning remains active");
+    }
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED) {
     s_sta_connected = false;
+    if (s_retry_timer && esp_timer_is_active(s_retry_timer)) {
+      esp_timer_stop(s_retry_timer);
+    }
     xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
     wifi_event_sta_disconnected_t *disconnected =
         (wifi_event_sta_disconnected_t *)event_data;
     ESP_LOGI(TAG, "Disconnected from AP, reason: %d", disconnected->reason);
 
-    s_retry_num++;
-
-    if (s_retry_num < AP_REENABLE_THRESHOLD) {
-      // Fast retries — reconnect immediately
-      ESP_LOGI(TAG, "Retrying connection (%d/%d)...", s_retry_num,
-               AP_REENABLE_THRESHOLD);
-      start_scan_connect_task("wifi_reconn");
-    } else {
-      if (s_retry_num == AP_REENABLE_THRESHOLD) {
-        xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
-        ESP_LOGW(TAG,
-                 "WiFi connection failed after %d attempts, switching to "
-                 "backoff retries",
-                 AP_REENABLE_THRESHOLD);
-        wifi_enable_ap_mode();
-      }
-      // Delayed retries with backoff
-      schedule_retry();
+    wifi_clear_bssid_lock();
+    if (!sta_config_has_ssid()) {
+      return;
     }
+
+    if (wifi_reconnect_should_enable_fallback(s_retry_num)) {
+      xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+      if (!s_fallback_ap_active) {
+        ESP_LOGW(TAG, "STA offline after %lu attempts; enabling fallback AP",
+                 (unsigned long)s_retry_num);
+        esp_err_t ap_err = wifi_enable_ap_mode_internal(false);
+        if (ap_err != ESP_OK) {
+          ESP_LOGW(TAG, "Failed to enable fallback AP: %s",
+                   esp_err_to_name(ap_err));
+        }
+      }
+    }
+    schedule_retry();
   } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
     s_retry_num = 0;
     s_sta_connected = true;
+    invalidate_connect_workers();
     esp_timer_stop(s_retry_timer);
     xEventGroupClearBits(s_wifi_event_group, WIFI_FAIL_BIT);
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 
-    // Disable AP mode when STA connects
-    wifi_mode_t mode;
-    if (esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_APSTA) {
-      ESP_LOGI(TAG, "STA connected, disabling AP mode");
-      esp_wifi_set_mode(WIFI_MODE_STA);
-    }
+    // Only automatic fallback AP is closed. A user-requested AP stays active.
+    wifi_disable_fallback_ap_after_recovery();
   } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
     ESP_LOGI(TAG, "AP started");
   }
 }
 
-// One-shot task: scan for best AP then connect — runs outside the event loop
-// to avoid overflowing the sys_evt stack.
+static esp_err_t wifi_connect_serialized(uint32_t generation) {
+  if (!s_scan_mutex ||
+      xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(10000)) != pdTRUE) {
+    return ESP_ERR_TIMEOUT;
+  }
+
+  esp_err_t err = connect_worker_is_current(generation)
+                      ? esp_wifi_connect()
+                      : ESP_ERR_INVALID_STATE;
+  xSemaphoreGive(s_scan_mutex);
+  return err;
+}
+
+// One-shot worker. Normal retries let the WiFi driver choose an AP; a periodic
+// explicit scan refreshes a stale mesh/BSSID choice without scanning every time.
 static void scan_and_connect_task(void *arg) {
+  uint32_t generation = (uint32_t)(uintptr_t)arg;
   wifi_config_t cfg;
-  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK &&
-      strlen((char *)cfg.sta.ssid) > 0) {
-    wifi_select_best_ap((char *)cfg.sta.ssid);
-  } else {
+  if (!connect_worker_is_current(generation) || s_sta_connected ||
+      esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK ||
+      strlen((char *)cfg.sta.ssid) == 0) {
     ESP_LOGW(TAG, "No saved WiFi SSID, skipping STA connect");
+    finish_connect_worker(generation);
     vTaskDelete(NULL);
     return;
   }
-  esp_err_t err = esp_wifi_connect();
-  if (err != ESP_OK && err != ESP_ERR_WIFI_CONN) {
+
+  uint32_t attempt = ++s_retry_num;
+  ESP_LOGI(TAG, "Starting STA connection attempt %lu",
+           (unsigned long)attempt);
+
+  if (connect_worker_is_current(generation) &&
+      wifi_reconnect_should_enable_fallback(attempt) &&
+      !s_fallback_ap_active) {
+    ESP_LOGW(TAG, "STA still offline; enabling fallback AP+STA");
+    esp_err_t ap_err = wifi_enable_ap_mode_internal(false);
+    if (ap_err != ESP_OK) {
+      ESP_LOGW(TAG, "Failed to enable fallback AP: %s",
+               esp_err_to_name(ap_err));
+    }
+  }
+
+  if (!connect_worker_is_current(generation)) {
+    finish_connect_worker(generation);
+    vTaskDelete(NULL);
+    return;
+  }
+
+  if (wifi_reconnect_should_refresh_bssid(attempt)) {
+    if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(10000)) == pdTRUE) {
+      esp_err_t scan_err =
+          connect_worker_is_current(generation)
+              ? wifi_select_best_ap((char *)cfg.sta.ssid)
+              : ESP_ERR_INVALID_STATE;
+      xSemaphoreGive(s_scan_mutex);
+      if (scan_err != ESP_OK) {
+        ESP_LOGW(TAG, "Target SSID refresh failed: %s",
+                 esp_err_to_name(scan_err));
+      }
+    } else {
+      ESP_LOGW(TAG, "Target SSID refresh skipped: scan lock timeout");
+    }
+  }
+
+  esp_err_t err = wifi_connect_serialized(generation);
+  finish_connect_worker(generation);
+
+  if (!connect_worker_is_current(generation)) {
+    vTaskDelete(NULL);
+    return;
+  }
+
+  if (err != ESP_OK) {
     ESP_LOGW(TAG, "esp_wifi_connect failed: %s", esp_err_to_name(err));
     if (!s_sta_connected) {
       schedule_retry();
     }
+  } else if (!s_sta_connected) {
+    arm_retry_timer(WIFI_CONNECT_WATCHDOG_MS,
+                    "Arming STA connection watchdog");
   }
   vTaskDelete(NULL);
 }
 
 // Scan for the best AP matching our SSID and set its BSSID in the STA config
-static void wifi_select_best_ap(const char *ssid) {
+static esp_err_t wifi_select_best_ap(const char *ssid) {
   wifi_clear_bssid_lock();
 
   wifi_scan_config_t scan_config = {
@@ -269,24 +461,32 @@ static void wifi_select_best_ap(const char *ssid) {
   esp_err_t err = esp_wifi_scan_start(&scan_config, true);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Best-AP scan failed: %s", esp_err_to_name(err));
-    return;
+    return err;
   }
 
   uint16_t ap_count = 0;
-  esp_wifi_scan_get_ap_num(&ap_count);
+  err = esp_wifi_scan_get_ap_num(&ap_count);
+  if (err != ESP_OK) {
+    esp_wifi_clear_ap_list();
+    return err;
+  }
   if (ap_count == 0) {
     ESP_LOGW(TAG, "Best-AP scan: no APs found for SSID %s", ssid);
-    esp_wifi_scan_get_ap_records(&ap_count, NULL);
-    return;
+    esp_wifi_clear_ap_list();
+    return ESP_ERR_NOT_FOUND;
   }
 
   wifi_ap_record_t *ap_list = malloc(sizeof(wifi_ap_record_t) * ap_count);
   if (!ap_list) {
-    esp_wifi_scan_get_ap_records(&ap_count, NULL);
-    return;
+    esp_wifi_clear_ap_list();
+    return ESP_ERR_NO_MEM;
   }
 
-  esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+  err = esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+  if (err != ESP_OK) {
+    free(ap_list);
+    return err;
+  }
 
   // Find AP with strongest signal
   int best_idx = 0;
@@ -309,13 +509,20 @@ static void wifi_select_best_ap(const char *ssid) {
 
   // Set BSSID in the STA config to lock to the best AP
   wifi_config_t sta_cfg;
-  esp_wifi_get_config(WIFI_IF_STA, &sta_cfg);
+  err = esp_wifi_get_config(WIFI_IF_STA, &sta_cfg);
+  if (err != ESP_OK) {
+    free(ap_list);
+    return err;
+  }
   memcpy(sta_cfg.sta.bssid, ap_list[best_idx].bssid, 6);
   sta_cfg.sta.bssid_set = true;
-  esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
-  s_bssid_set = true;
+  err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+  if (err == ESP_OK) {
+    s_bssid_set = true;
+  }
 
   free(ap_list);
+  return err;
 }
 
 static void wifi_init_base(void) {
@@ -324,6 +531,11 @@ static void wifi_init_base(void) {
   }
 
   s_wifi_event_group = xEventGroupCreate();
+  s_scan_mutex = xSemaphoreCreateMutex();
+  s_ap_state_mutex = xSemaphoreCreateMutex();
+  ESP_ERROR_CHECK(s_wifi_event_group ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_ERROR_CHECK(s_scan_mutex ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_ERROR_CHECK(s_ap_state_mutex ? ESP_OK : ESP_ERR_NO_MEM);
 
   esp_err_t ret = esp_netif_init();
   if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
@@ -360,6 +572,11 @@ static void wifi_init_base(void) {
 void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   wifi_init_base();
 
+  if (s_wifi_started) {
+    ESP_LOGW(TAG, "WiFi is already started; ignoring duplicate init");
+    return;
+  }
+
   if (!s_sta_netif) {
     s_sta_netif = esp_netif_create_default_wifi_sta();
     char dev_name[65];
@@ -386,6 +603,7 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   strlcpy((char *)sta_config.sta.password, password,
           sizeof(sta_config.sta.password));
   sta_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+  sta_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 
   // Configure AP and save for later re-enable
   const char *default_ssid = ap_ssid ? ap_ssid : CONFIG_DEFAULT_AP_SSID;
@@ -408,11 +626,23 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   }
 
   s_retry_num = 0;
+  s_sta_connected = false;
+  s_bssid_set = false;
+  s_fallback_ap_active = true;
+  s_manual_ap_active = false;
+  invalidate_connect_workers();
+  xEventGroupClearBits(s_wifi_event_group,
+                       WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
 
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &s_ap_config));
-  ESP_ERROR_CHECK(esp_wifi_start());
+  s_wifi_started = true;
+  esp_err_t start_err = esp_wifi_start();
+  if (start_err != ESP_OK) {
+    s_wifi_started = false;
+    ESP_ERROR_CHECK(start_err);
+  }
 
   ESP_LOGI(TAG, "AP+STA mode started: AP SSID=%s", default_ssid);
   if (has_credentials) {
@@ -468,6 +698,11 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
   if (!ap_list || !ap_count) {
     return ESP_ERR_INVALID_ARG;
   }
+  if (!s_scan_mutex ||
+      xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(10000)) != pdTRUE) {
+    ESP_LOGW(TAG, "WiFi scan skipped: scan lock timeout");
+    return ESP_ERR_TIMEOUT;
+  }
 
   // Stop any pending retry while scanning. Do not disconnect STA here:
   // in AP+STA provisioning mode a forced STA disconnect can briefly disturb
@@ -489,6 +724,7 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "WiFi scan failed: %s", esp_err_to_name(err));
     resume_retry_after_user_scan(resume_retry);
+    xSemaphoreGive(s_scan_mutex);
     return err;
   }
 
@@ -497,6 +733,7 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to get AP count: %s", esp_err_to_name(err));
     resume_retry_after_user_scan(resume_retry);
+    xSemaphoreGive(s_scan_mutex);
     return err;
   }
 
@@ -504,12 +741,14 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
     *ap_list = NULL;
     *ap_count = 0;
     resume_retry_after_user_scan(resume_retry);
+    xSemaphoreGive(s_scan_mutex);
     return ESP_OK;
   }
 
   wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * number);
   if (!aps) {
     resume_retry_after_user_scan(resume_retry);
+    xSemaphoreGive(s_scan_mutex);
     return ESP_ERR_NO_MEM;
   }
 
@@ -518,23 +757,31 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
     ESP_LOGE(TAG, "Failed to get AP records: %s", esp_err_to_name(err));
     free(aps);
     resume_retry_after_user_scan(resume_retry);
+    xSemaphoreGive(s_scan_mutex);
     return err;
   }
 
   *ap_list = aps;
   *ap_count = number;
   resume_retry_after_user_scan(resume_retry);
+  xSemaphoreGive(s_scan_mutex);
   return ESP_OK;
 }
 
 void wifi_stop(void) {
-  if (s_wifi_initialized) {
+  if (s_wifi_initialized && s_wifi_started) {
     esp_timer_stop(s_retry_timer);
+    s_wifi_started = false;
+    invalidate_connect_workers();
+    wifi_clear_bssid_lock();
     esp_wifi_stop();
-    esp_wifi_deinit();
-    s_wifi_initialized = false;
     s_sta_connected = false;
     s_retry_num = 0;
+    if (xSemaphoreTake(s_ap_state_mutex, pdMS_TO_TICKS(10000)) == pdTRUE) {
+      s_fallback_ap_active = false;
+      s_manual_ap_active = false;
+      xSemaphoreGive(s_ap_state_mutex);
+    }
     if (s_wifi_event_group) {
       xEventGroupClearBits(s_wifi_event_group,
                            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);

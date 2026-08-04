@@ -24,6 +24,7 @@
 #include "ethernet.h"
 #include "ota.h"
 #include "log_stream.h"
+#include "mdns_airplay.h"
 #include "rtsp_server.h"
 #include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
@@ -301,87 +302,6 @@ static esp_err_t logs_page_handler(httpd_req_t *req) {
   return serve_spiffs_file(req, "/spiffs/www/logs.html", "text/html");
 }
 
-static esp_err_t speedtest_page_handler(httpd_req_t *req) {
-  return serve_spiffs_file(req, "/spiffs/www/speedtest.html", "text/html");
-}
-
-// Tiny endpoint used by JS for RTT timing. Returns minimal body.
-static esp_err_t speedtest_ping_handler(httpd_req_t *req) {
-  httpd_resp_set_type(req, "text/plain");
-  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  httpd_resp_send(req, "ok", 2);
-  return ESP_OK;
-}
-
-// Streams `bytes` octets of filler data so the browser can measure DL speed.
-// Capped to avoid pathological requests starving audio.
-#define SPEEDTEST_MAX_BYTES (16 * 1024 * 1024)
-#define SPEEDTEST_CHUNK     2048
-
-static esp_err_t speedtest_download_handler(httpd_req_t *req) {
-  size_t bytes = 1024 * 1024;
-  char qbuf[64];
-  if (httpd_req_get_url_query_str(req, qbuf, sizeof(qbuf)) == ESP_OK) {
-    char val[16];
-    if (httpd_query_key_value(qbuf, "bytes", val, sizeof(val)) == ESP_OK) {
-      long v = strtol(val, NULL, 10);
-      if (v > 0)
-        bytes = (size_t)v;
-    }
-  }
-  if (bytes > SPEEDTEST_MAX_BYTES)
-    bytes = SPEEDTEST_MAX_BYTES;
-
-  // Reuse a single buffer of filler bytes. Static so we don't repeatedly
-  // hammer the heap; content is irrelevant but non-zero to thwart any
-  // compression along the way.
-  static uint8_t filler[SPEEDTEST_CHUNK];
-  static bool filler_init = false;
-  if (!filler_init) {
-    for (size_t i = 0; i < sizeof(filler); i++)
-      filler[i] = (uint8_t)(i * 37);
-    filler_init = true;
-  }
-
-  httpd_resp_set_type(req, "application/octet-stream");
-  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-
-  size_t remaining = bytes;
-  while (remaining > 0) {
-    size_t n = remaining < SPEEDTEST_CHUNK ? remaining : SPEEDTEST_CHUNK;
-    if (httpd_resp_send_chunk(req, (const char *)filler, n) != ESP_OK) {
-      return ESP_FAIL;
-    }
-    remaining -= n;
-  }
-  httpd_resp_send_chunk(req, NULL, 0);
-  return ESP_OK;
-}
-
-// Consumes a POST body and reports how many bytes were received.
-static esp_err_t speedtest_upload_handler(httpd_req_t *req) {
-  size_t total = req->content_len;
-  size_t got = 0;
-  uint8_t buf[SPEEDTEST_CHUNK];
-  while (got < total) {
-    size_t want = total - got;
-    if (want > sizeof(buf))
-      want = sizeof(buf);
-    int r = httpd_req_recv(req, (char *)buf, want);
-    if (r <= 0) {
-      if (r == HTTPD_SOCK_ERR_TIMEOUT)
-        continue;
-      return ESP_FAIL;
-    }
-    got += (size_t)r;
-  }
-  char reply[64];
-  int n = snprintf(reply, sizeof(reply), "received=%u", (unsigned)got);
-  httpd_resp_set_type(req, "text/plain");
-  httpd_resp_send(req, reply, n);
-  return ESP_OK;
-}
-
 // Apple devices (iOS/macOS) check these
 static esp_err_t captive_apple_handler(httpd_req_t *req) {
   return portal_index_handler(req);
@@ -500,6 +420,12 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
     esp_err_t err = settings_set_device_name(name);
     if (err == ESP_OK) {
       cJSON_AddBoolToObject(response, "success", true);
+      esp_err_t mdns_err = mdns_airplay_update_name(name);
+      cJSON_AddBoolToObject(response, "reannounced", mdns_err == ESP_OK);
+      if (mdns_err != ESP_OK && mdns_err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "Failed to reannounce device name: %s",
+                 esp_err_to_name(mdns_err));
+      }
     } else {
       cJSON_AddBoolToObject(response, "success", false);
       cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
@@ -567,6 +493,65 @@ static esp_err_t airplay_metadata_post_handler(httpd_req_t *req) {
         cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
       }
     }
+    cJSON_Delete(json);
+  }
+
+  char *json_str = cJSON_PrintUnformatted(response);
+  httpd_resp_set_type(req, "application/json");
+  esp_err_t send_err =
+      httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  return send_err;
+}
+
+static esp_err_t web_log_get_handler(httpd_req_t *req) {
+  cJSON *response = cJSON_CreateObject();
+  cJSON_AddBoolToObject(response, "success", true);
+  cJSON_AddBoolToObject(response, "enabled", log_stream_is_enabled());
+
+  char *json_str = cJSON_PrintUnformatted(response);
+  httpd_resp_set_type(req, "application/json");
+  esp_err_t err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  return err;
+}
+
+static esp_err_t web_log_post_handler(httpd_req_t *req) {
+  char content[JSON_BODY_MAX];
+  cJSON *response = cJSON_CreateObject();
+
+  if (read_request_body(req, content, sizeof(content)) != ESP_OK) {
+    httpd_resp_set_status(req, HTTPD_400);
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(response, "error", "Invalid request body");
+  } else {
+    cJSON *json = cJSON_Parse(content);
+    cJSON *enabled = json ? cJSON_GetObjectItem(json, "enabled") : NULL;
+
+    if (!json) {
+      httpd_resp_set_status(req, HTTPD_400);
+      cJSON_AddBoolToObject(response, "success", false);
+      cJSON_AddStringToObject(response, "error", "Invalid JSON");
+    } else if (!cJSON_IsBool(enabled)) {
+      httpd_resp_set_status(req, HTTPD_400);
+      cJSON_AddBoolToObject(response, "success", false);
+      cJSON_AddStringToObject(response, "error",
+                              "enabled must be a boolean");
+    } else {
+      bool requested = cJSON_IsTrue(enabled);
+      esp_err_t err = log_stream_set_enabled(requested);
+      if (err == ESP_OK) {
+        cJSON_AddBoolToObject(response, "success", true);
+        cJSON_AddBoolToObject(response, "enabled", requested);
+      } else {
+        httpd_resp_set_status(req, HTTPD_500);
+        cJSON_AddBoolToObject(response, "success", false);
+        cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+      }
+    }
+
     cJSON_Delete(json);
   }
 
@@ -1323,26 +1308,6 @@ esp_err_t web_server_start(uint16_t port) {
       .uri = "/logs", .method = HTTP_GET, .handler = logs_page_handler};
   httpd_register_uri_handler(s_server, &logs_uri);
 
-  httpd_uri_t speedtest_page_uri = {.uri = "/speedtest",
-                                    .method = HTTP_GET,
-                                    .handler = speedtest_page_handler};
-  httpd_register_uri_handler(s_server, &speedtest_page_uri);
-
-  httpd_uri_t speedtest_ping_uri = {.uri = "/api/speedtest/ping",
-                                    .method = HTTP_GET,
-                                    .handler = speedtest_ping_handler};
-  httpd_register_uri_handler(s_server, &speedtest_ping_uri);
-
-  httpd_uri_t speedtest_dl_uri = {.uri = "/api/speedtest/download",
-                                  .method = HTTP_GET,
-                                  .handler = speedtest_download_handler};
-  httpd_register_uri_handler(s_server, &speedtest_dl_uri);
-
-  httpd_uri_t speedtest_ul_uri = {.uri = "/api/speedtest/upload",
-                                  .method = HTTP_POST,
-                                  .handler = speedtest_upload_handler};
-  httpd_register_uri_handler(s_server, &speedtest_ul_uri);
-
   httpd_uri_t wifi_scan_uri = {.uri = "/api/wifi/scan",
                                .method = HTTP_GET,
                                .handler = wifi_scan_handler};
@@ -1379,6 +1344,16 @@ esp_err_t web_server_start(uint16_t port) {
       .method = HTTP_POST,
       .handler = airplay_metadata_post_handler};
   httpd_register_uri_handler(s_server, &airplay_metadata_post_uri);
+
+  httpd_uri_t web_log_get_uri = {.uri = "/api/logs",
+                                 .method = HTTP_GET,
+                                 .handler = web_log_get_handler};
+  httpd_register_uri_handler(s_server, &web_log_get_uri);
+
+  httpd_uri_t web_log_post_uri = {.uri = "/api/logs",
+                                  .method = HTTP_POST,
+                                  .handler = web_log_post_handler};
+  httpd_register_uri_handler(s_server, &web_log_post_uri);
 
   httpd_uri_t led_brightness_get_uri = {
       .uri = "/api/led/brightness",

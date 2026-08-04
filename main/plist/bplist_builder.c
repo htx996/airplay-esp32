@@ -48,6 +48,106 @@ static bool bplist_write_ascii_string(uint8_t *out, size_t capacity,
   return true;
 }
 
+static bool utf8_decode_next(const uint8_t **cursor, uint32_t *codepoint) {
+  const uint8_t *p = *cursor;
+  uint32_t value;
+  size_t length;
+  uint32_t minimum;
+
+  if (p[0] < 0x80) {
+    value = p[0];
+    length = 1;
+    minimum = 0;
+  } else if ((p[0] & 0xE0) == 0xC0) {
+    value = p[0] & 0x1F;
+    length = 2;
+    minimum = 0x80;
+  } else if ((p[0] & 0xF0) == 0xE0) {
+    value = p[0] & 0x0F;
+    length = 3;
+    minimum = 0x800;
+  } else if ((p[0] & 0xF8) == 0xF0) {
+    value = p[0] & 0x07;
+    length = 4;
+    minimum = 0x10000;
+  } else {
+    return false;
+  }
+
+  for (size_t i = 1; i < length; i++) {
+    if ((p[i] & 0xC0) != 0x80) {
+      return false;
+    }
+    value = (value << 6) | (p[i] & 0x3F);
+  }
+
+  if (value < minimum || value > 0x10FFFF ||
+      (value >= 0xD800 && value <= 0xDFFF)) {
+    return false;
+  }
+
+  *cursor += length;
+  *codepoint = value;
+  return true;
+}
+
+static bool bplist_utf16_length(const char *value, size_t *units,
+                                bool *ascii_only) {
+  const uint8_t *cursor = (const uint8_t *)value;
+  *units = 0;
+  *ascii_only = true;
+
+  while (*cursor) {
+    uint32_t codepoint;
+    if (!utf8_decode_next(&cursor, &codepoint)) {
+      return false;
+    }
+    if (codepoint > 0x7F) {
+      *ascii_only = false;
+    }
+    *units += codepoint > 0xFFFF ? 2 : 1;
+  }
+  return true;
+}
+
+static bool bplist_write_utf8_string(uint8_t *out, size_t capacity,
+                                     size_t *pos, const char *value) {
+  size_t units;
+  bool ascii_only;
+  if (!bplist_utf16_length(value, &units, &ascii_only)) {
+    return false;
+  }
+  if (ascii_only) {
+    return bplist_write_ascii_string(out, capacity, pos, value);
+  }
+  if (units > SIZE_MAX / 2 ||
+      !bplist_write_length(out, capacity, pos, 0x60, units) ||
+      !bplist_has_room(*pos, units * 2, capacity)) {
+    return false;
+  }
+
+  const uint8_t *cursor = (const uint8_t *)value;
+  while (*cursor) {
+    uint32_t codepoint;
+    if (!utf8_decode_next(&cursor, &codepoint)) {
+      return false;
+    }
+    if (codepoint <= 0xFFFF) {
+      out[(*pos)++] = (uint8_t)(codepoint >> 8);
+      out[(*pos)++] = (uint8_t)codepoint;
+    } else {
+      codepoint -= 0x10000;
+      uint16_t high = (uint16_t)(0xD800 | (codepoint >> 10));
+      uint16_t low = (uint16_t)(0xDC00 | (codepoint & 0x3FF));
+      out[(*pos)++] = (uint8_t)(high >> 8);
+      out[(*pos)++] = (uint8_t)high;
+      out[(*pos)++] = (uint8_t)(low >> 8);
+      out[(*pos)++] = (uint8_t)low;
+    }
+  }
+  return true;
+}
+
 static bool bplist_write_data(uint8_t *out, size_t capacity, size_t *pos,
                               const uint8_t *data, size_t len) {
   if (!bplist_write_length(out, capacity, pos, 0x40, len) ||
@@ -492,7 +592,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 5: model
-  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory5,1")) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory1,1")) {
     return 0;
   }
   ADD_OFFSET(); // 6: "protovers"
@@ -549,7 +649,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 19: device name
-  if (!bplist_write_ascii_string(out, capacity, &pos, device_name)) {
+  if (!bplist_write_utf8_string(out, capacity, &pos, device_name)) {
     return 0;
   }
   ADD_OFFSET(); // 20: "audioFormats"

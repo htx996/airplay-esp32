@@ -297,6 +297,44 @@ bool audio_buffer_take(audio_buffer_t *buffer, void **item, size_t *item_size,
   return true;
 }
 
+/* ---------- requeue (consumer restores a frame without freeing it) ----------
+ */
+
+bool audio_buffer_requeue(audio_buffer_t *buffer, void *item) {
+  if (!buffer || !buffer->pool || !item) {
+    return false;
+  }
+
+  uintptr_t pool_addr = (uintptr_t)buffer->pool;
+  uintptr_t item_addr = (uintptr_t)item;
+  size_t pool_size = (size_t)buffer->capacity * buffer->slot_size;
+  if (item_addr < pool_addr || item_addr >= pool_addr + pool_size ||
+      (item_addr - pool_addr) % buffer->slot_size != 0) {
+    return false;
+  }
+
+  uint16_t slot = (uint16_t)((item_addr - pool_addr) / buffer->slot_size);
+  uint32_t timestamp = slot_timestamp(buffer, slot);
+
+  portENTER_CRITICAL(&buffer->lock);
+  if (buffer->count >= buffer->capacity) {
+    portEXIT_CRITICAL(&buffer->lock);
+    return false;
+  }
+
+  int pos = sorted_insert_pos(buffer, timestamp);
+  if (pos < buffer->count) {
+    memmove(&buffer->sorted[pos + 1], &buffer->sorted[pos],
+            (buffer->count - pos) * sizeof(uint16_t));
+  }
+  buffer->sorted[pos] = slot;
+  buffer->count++;
+  portEXIT_CRITICAL(&buffer->lock);
+
+  xSemaphoreGive(buffer->data_ready);
+  return true;
+}
+
 /* ---------- return (consumer gives back slot) ---------- */
 
 void audio_buffer_return(audio_buffer_t *buffer, void *item) {

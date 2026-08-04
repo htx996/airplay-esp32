@@ -20,19 +20,19 @@ typedef struct {
   int64_t anchor_local_time_ns;
   int64_t ready_time_us; // When buffer became ready (0 = not ready yet)
   bool ptp_locked;
-  uint8_t *pending_frame;
-  size_t pending_frame_len;
-  size_t pending_frame_capacity;
-  bool pending_valid;
-  // Early-frame guard: counts consecutive early frames to detect a stuck
-  // anchor. Reset whenever a new anchor is set or a late/on-time frame is
-  // played.
-  int consecutive_early_frames;
-  // Late-frame guard: counts consecutive individually-late frames.  When this
+  // Early frames remain in the timestamp-sorted audio buffer so retransmitted
+  // older packets can be inserted ahead of them.
+  bool held_early_valid;
+  uint32_t held_early_rtp;
+  int64_t held_early_since_us;
+  // Rate-limit late-frame warnings so UART/WebSocket logging cannot amplify
+  // an already stressed realtime stream.
+  int64_t last_late_log_us;
+  uint32_t suppressed_late_logs;
   // Quick-start flag: set after a seek/flush/track-change so that
   // audio_timing_read starts playback with just 1 buffered frame instead of
   // waiting for target_buffer_frames.  Anchor-based timing is used from the
-  // very first frame (no bypass) — early frames are held as pending and
+  // very first frame (no bypass) — early frames remain queued and
   // silence is output until their scheduled play time, exactly like
   // shairport-sync.  Cleared once playout_started becomes true.
   bool quick_start;
@@ -45,7 +45,7 @@ typedef struct {
   uint32_t flush_until_ts;
 } audio_timing_t;
 
-void audio_timing_init(audio_timing_t *timing, size_t pending_capacity);
+void audio_timing_init(audio_timing_t *timing);
 void audio_timing_reset(audio_timing_t *timing);
 void audio_timing_set_format(audio_timing_t *timing,
                              const audio_format_t *format);

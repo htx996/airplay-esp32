@@ -5,7 +5,7 @@ menu "Airplay ESP Configuration"
         config LED_STATUS_BRIGHTNESS
             int "Status LED brightness (0-100% duty for the on phase)"
             range 0 255
-            default 60
+            default 128
             help
                 Brightness level for the status LED (0=off, 255=max).
 

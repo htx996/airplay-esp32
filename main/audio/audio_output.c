@@ -16,9 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TAG           "audio_output"
-#define OUTPUT_RATE   CONFIG_OUTPUT_SAMPLE_RATE_HZ
-#define FRAME_SAMPLES 352
+#define TAG                    "audio_output"
+#define OUTPUT_RATE            CONFIG_OUTPUT_SAMPLE_RATE_HZ
+#define FRAME_SAMPLES          352
+#define PLAYBACK_TASK_PRIORITY 9
 
 // DMA ring-buffer configuration.  Total DMA latency (in samples) is
 //   I2S_DMA_DESC_NUM × I2S_DMA_FRAME_NUM
@@ -193,8 +194,9 @@ void audio_output_start(void) {
     return; // already running
   }
   playback_running = true;
-  xTaskCreatePinnedToCore(playback_task, "audio_play", 4096, NULL, 7,
-                          &playback_task_handle, PLAYBACK_CORE);
+  xTaskCreatePinnedToCore(playback_task, "audio_play", 4096, NULL,
+                          PLAYBACK_TASK_PRIORITY, &playback_task_handle,
+                          PLAYBACK_CORE);
 }
 
 void audio_output_stop(void) {

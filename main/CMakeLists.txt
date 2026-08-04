@@ -31,6 +31,7 @@ set( SRC_FILES
     "hap/srp.c"
     "hap/tlv8.c"
     "network/wifi.c"
+    "network/wifi_reconnect_policy.c"
     "network/mdns_airplay.c"
     "network/ptp_clock.c"
     "network/ntp_clock.c"

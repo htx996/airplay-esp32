@@ -52,6 +52,12 @@ int audio_buffer_get_frame_count(audio_buffer_t *buffer);
 bool audio_buffer_is_nearly_full(audio_buffer_t *buffer);
 bool audio_buffer_take(audio_buffer_t *buffer, void **item, size_t *item_size,
                        TickType_t ticks);
+/**
+ * Put a frame previously returned by audio_buffer_take() back into timestamp
+ * order without releasing its slot. Used when playout timing changes between
+ * the non-destructive timestamp check and the actual take.
+ */
+bool audio_buffer_requeue(audio_buffer_t *buffer, void *item);
 void audio_buffer_return(audio_buffer_t *buffer, void *item);
 int16_t *audio_buffer_get_decode_buffer(audio_buffer_t *buffer,
                                         size_t *capacity_samples);

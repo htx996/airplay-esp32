@@ -1,0 +1,99 @@
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+class RuntimeControlContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.page = read("data/www/index.html")
+        cls.log_source = read("main/network/log_stream.c")
+        cls.log_header = read("main/network/log_stream.h")
+        cls.server = read("main/network/web_server.c")
+        cls.led = read("main/led.c")
+        cls.kconfig = read("main/Kconfig.projbuild")
+        cls.s3_defaults = read("sdkconfig.defaults.esp32s3")
+
+    def test_log_controls_and_api_are_present(self) -> None:
+        for token in (
+            'id="web-log-enabled"',
+            'aria-label="日志记录"',
+            'id="log-viewer-btn"',
+            "打开日志查看器",
+            'id="web-log-msg"',
+            "function updateWebLogControls(enabled)",
+            "async function loadWebLogConfig()",
+            "async function applyWebLogChange(input)",
+            "function openLogViewer()",
+            "loadWebLogConfig();",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.page)
+
+        self.assertIn('.uri = "/api/logs"', self.server)
+        self.assertIn(".method = HTTP_GET", self.server)
+        self.assertIn(".method = HTTP_POST", self.server)
+
+    def test_log_capture_defaults_off_and_skips_web_formatting(self) -> None:
+        self.assertIn("static volatile bool s_capture_enabled", self.log_source)
+        self.assertIn("s_capture_enabled = false;", self.log_source)
+        self.assertIn("if (!s_capture_enabled)", self.log_source)
+        self.assertIn("log_stream_set_enabled(bool enabled)", self.log_source)
+        self.assertIn("log_stream_is_enabled(void)", self.log_source)
+        self.assertIn("log_stream_set_enabled(bool enabled)", self.log_header)
+        self.assertIn("log_stream_is_enabled(void)", self.log_header)
+
+        uart = self.log_source.index("s_orig_vprintf(fmt, uart_args)")
+        disabled = self.log_source.index("if (!s_capture_enabled)", uart)
+        ring_format = self.log_source.index("vsnprintf(", disabled)
+        self.assertLess(uart, disabled)
+        self.assertLess(disabled, ring_format)
+
+        setter = self.log_source.index("log_stream_set_enabled(bool enabled)")
+        setter_body = self.log_source[setter:]
+        self.assertIn("xSemaphoreTake(s_mutex", setter_body)
+        self.assertIn("s_head = s_tail = 0;", setter_body)
+        self.assertIn("s_capture_enabled ? BROADCAST_INTERVAL_MS : 1000", self.log_source)
+
+    def test_led_brightness_auto_save_is_serial_and_latest_wins(self) -> None:
+        for token in (
+            "var ledBrightnessSaveTimer = 0;",
+            "var pendingLEDBrightness = null;",
+            "var ledBrightnessSaveInProgress = false;",
+            "function queueLEDBrightnessSave(value, immediate)",
+            "setTimeout(savePendingLEDBrightness, 300)",
+            "async function savePendingLEDBrightness()",
+            "if (ledBrightnessSaveInProgress || pendingLEDBrightness === null)",
+            "pendingLEDBrightness = null;",
+            "ledBrightnessSaveInProgress = true;",
+            "ledBrightnessSaveInProgress = false;",
+            "if (pendingLEDBrightness !== null)",
+            "LED 亮度已自动保存",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.page)
+
+        self.assertIn(
+            'oninput="queueLEDBrightnessSave(this.value, false)"', self.page
+        )
+        self.assertIn(
+            'onchange="queueLEDBrightnessSave(this.value, true)"', self.page
+        )
+
+    def test_led_default_and_runtime_update_are_preserved(self) -> None:
+        self.assertIn("default 128", self.kconfig)
+        self.assertIn("CONFIG_LED_STATUS_BRIGHTNESS=128", self.s3_defaults)
+        self.assertIn("settings_get_led_brightness(&saved)", self.led)
+        self.assertIn("settings_set_led_brightness(brightness)", self.led)
+        self.assertIn("s_brightness = brightness;", self.led)
+        self.assertIn("render_state(s_current_state);", self.led)
+
+
+if __name__ == "__main__":
+    unittest.main()

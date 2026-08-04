@@ -1,5 +1,7 @@
 #pragma once
 
+#include "esp_err.h"
+
 /**
  * Initialize mDNS and advertise AirPlay 2 services
  *
@@ -10,3 +12,6 @@
  * With all required TXT records for iOS to recognize the device
  */
 void mdns_airplay_init(void);
+
+/** Update the advertised AirPlay and RAOP instance names. */
+esp_err_t mdns_airplay_update_name(const char *device_name);

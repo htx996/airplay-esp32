@@ -1,20 +1,71 @@
 
 <img src="docs/logo_airplay_esp32.png" alt="AirPlay ESP32" width="400">
 
-# ESP32 AirPlay 2 Receiver
+# AirPlay2-ESP32
 
-[![GitHub stars](https://img.shields.io/github/stars/rbouteiller/airplay-esp32?style=flat-square)](https://github.com/rbouteiller/airplay-esp32/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/rbouteiller/airplay-esp32?style=flat-square)](https://github.com/rbouteiller/airplay-esp32/network)
 [![License](https://img.shields.io/badge/license-Non--Commercial-blue?style=flat-square)](LICENSE)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.x-red?style=flat-square)](https://docs.espressif.com/projects/esp-idf/)
 [![Platform](https://img.shields.io/badge/platform-ESP32-green?style=flat-square)](https://www.espressif.com/en/products/socs/esp32)
 [![Platform](https://img.shields.io/badge/platform-ESP32--S3-green?style=flat-square)](https://www.espressif.com/en/products/socs/esp32-s3)
-[![Platform](https://img.shields.io/badge/platform-ESP32-green?style=flat-square)](https://www.espressif.com/en/products/socs/esp32)
 [![Platform](https://img.shields.io/badge/platform-SqueezeAMP-green?style=flat-square)](https://github.com/philippe44/SqueezeAMP)
 
 **Stream music from your Apple devices — or phone via Bluetooth — to any speaker for ~10$**
 
 </div>
+
+---
+
+## 定制版本说明
+
+这是基于 [rbouteiller/airplay-esp32](https://github.com/rbouteiller/airplay-esp32) 的私人定制版本，主要面向 **ESP32-S3-WROOM-1 N16R8**。当前版本包含中文 AP 配网页面、运行时 GPIO 配置、应用与 SPIFFS 双 OTA、15 段软件均衡器、HomePod 图标、日志控制、LED 亮度自动保存、五轮通断电恢复配网，以及路由器重启后的 Wi-Fi 自动重连。
+
+<div align="center">
+  <img src="docs/screenshots/airplay-config-center.png" alt="AirPlay 配置中心网页" width="100%">
+</div>
+
+### 最新固件
+
+从本仓库的 [Releases](https://github.com/htx996/AirPlay2-ESP32/releases/latest) 下载：
+
+- `AirPlay2-ESP32-N16R8-full-16MB.bin`：ESP32-S3 N16R8 全量固件，新机或完全擦除后烧录到 `0x0`。
+- `AirPlay2-ESP32-N16R8-firmware-OTA.bin`：应用 OTA，只更新程序和后端逻辑。
+- `AirPlay2-ESP32-N16R8-SPIFFS-OTA.bin`：网页资源 OTA，只更新配置中心页面。
+- `AirPlay2-ESP32-N16R8-release.zip`：完整发布包，包含上述固件、分段镜像、刷机脚本、构建配置和 SHA-256 校验文件。
+
+### 清除 Wi-Fi 配置
+
+设备已联网时：
+
+1. 打开设备的 Web 配置中心。
+2. 进入“系统快照”区域。
+3. 点击“重置 Wi-Fi”并确认。
+4. 设备会清除已保存的 SSID 和密码、自动重启，并开启 `ESP32-AirPlay-Setup` 配网热点。
+
+也可以点击“开启 AP”临时打开配网热点。此操作不会删除现有 Wi-Fi 配置，STA 仍会继续尝试连接已保存的路由器。
+
+### 五轮通断电恢复配网
+
+无法打开 Web 页面时，可以通过快速通断电清除 Wi-Fi：
+
+1. 不管设备当前是通电还是断电，都从**下一次上电**开始计数。
+2. 连续完成 5 轮“上电后在 5 秒内断电”。
+3. 完成第 5 轮后再次上电，设备会清除 Wi-Fi 凭据并进入 AP 配网模式。
+4. 任意一轮上电超过 5 秒，当前计数会清零；下一次上电重新作为第 1 轮。
+
+该操作只清除 Wi-Fi 凭据，不会清除设备名称、GPIO、均衡器和 LED 亮度等其他 NVS 设置。
+
+### 完全恢复出厂
+
+如需连同所有 NVS 设置一起清除，需要通过 USB 串口完全擦除 Flash，然后重新烧录全量固件：
+
+```bash
+esptool.py --chip esp32s3 --port /dev/cu.usbmodemXXXX erase_flash
+esptool.py --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 \
+  write_flash --flash_mode dio --flash_size 16MB 0x0 \
+  AirPlay2-ESP32-N16R8-full-16MB.bin
+```
+
+完全擦除会删除 Wi-Fi、设备名称、GPIO、EQ、LED 亮度和其他全部配置。
 
 ---
 
@@ -106,13 +157,7 @@ Three options: **Web flasher** (no install needed), **PlatformIO**, or **ESP-IDF
 
 Flash a pre-built firmware directly from your browser — no toolchain, no code, no command line.
 
-1. Download the latest firmware from the [Releases page](https://github.com/rbouteiller/airplay-esp32/releases/latest):
-   - **`airplay2-receiver-esp32s3.bin`** — for generic ESP32-S3 + PCM5102A
-   - **`airplay2-receiver-squeezeamp.bin`** — for SqueezeAMP boards
-   - **`airplay2-receiver-squeezeamp-bt.bin`** — for SqueezeAMP enabling Bluetooth
-   - **`airplay2-receiver-squeezeamp-4m.bin`** — for SqueezeAMP with 4MB flash
-   - **`airplay2-receiver-esparagus-audio-brick.bin`** — for Esparagus Audio Brick
-   - **`airplay2-receiver-esparagus-audio-brick-bt.bin`** — for Esparagus Audio Brick enabling Bluetooth
+1. Download **`AirPlay2-ESP32-N16R8-full-16MB.bin`** from this repository's [Releases page](https://github.com/htx996/AirPlay2-ESP32/releases/latest).
 2. Open the [ESP Web Flasher](https://espressif.github.io/esptool-js/) (requires Chrome or Edge)
 3. Plug your ESP32 via USB-C, click **Connect** and select the serial port
 4. Set the flash address to **`0x0`**, select the downloaded `.bin` file, and click **Program**
@@ -129,8 +174,8 @@ Flash a pre-built firmware directly from your browser — no toolchain, no code,
 pip install platformio
 
 # 2. Clone this project (with submodules)
-git clone --recursive https://github.com/rbouteiller/airplay-esp32
-cd airplay-esp32
+git clone --recursive https://github.com/htx996/AirPlay2-ESP32
+cd AirPlay2-ESP32
 
 # 3. Plug in your ESP32 via USB-C and flash the firmware
 pio run -e esp32s3 -t upload
@@ -151,8 +196,8 @@ pio run -e esp32s3 -t monitor
 #    https://docs.espressif.com/projects/esp-idf/en/latest/esp32/get-started/
 
 # 2. Clone and enter the project (with submodules)
-git clone --recursive https://github.com/rbouteiller/airplay-esp32
-cd airplay-esp32
+git clone --recursive https://github.com/htx996/AirPlay2-ESP32
+cd AirPlay2-ESP32
 
 # 3. Activate ESP-IDF environment
 source /path/to/esp-idf/export.sh
