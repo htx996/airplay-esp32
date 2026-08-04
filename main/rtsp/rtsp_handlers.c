@@ -1594,8 +1594,7 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
           event_data.metadata.position_secs = (uint32_t)elapsed;
           has_metadata = true;
           char elapsed_str[16];
-          format_time_mmss((uint32_t)elapsed, elapsed_str,
-                           sizeof(elapsed_str));
+          format_time_mmss((uint32_t)elapsed, elapsed_str, sizeof(elapsed_str));
           if (bplist_find_real(body, body_len, "duration", &duration)) {
             event_data.metadata.duration_secs = (uint32_t)duration;
             char duration_str[16];

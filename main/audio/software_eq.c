@@ -33,9 +33,8 @@ typedef struct {
 } biquad_t;
 
 static const float s_freqs[SETTINGS_EQ_BANDS] = {
-    20.0f,   31.5f,   50.0f,   80.0f,   125.0f,
-    200.0f,  315.0f,  500.0f,  800.0f,  1250.0f,
-    2000.0f, 3150.0f, 5000.0f, 8000.0f, 16000.0f,
+    20.0f,  31.5f,   50.0f,   80.0f,   125.0f,  200.0f,  315.0f,   500.0f,
+    800.0f, 1250.0f, 2000.0f, 3150.0f, 5000.0f, 8000.0f, 16000.0f,
 };
 
 static biquad_t s_bands[SETTINGS_EQ_BANDS];
@@ -270,8 +269,11 @@ void software_eq_process(int16_t *pcm, size_t frame_count) {
   (void)frame_count;
 }
 
-void software_eq_clear_state(void) {}
+void software_eq_clear_state(void) {
+}
 
-bool software_eq_is_active(void) { return false; }
+bool software_eq_is_active(void) {
+  return false;
+}
 
 #endif

@@ -150,8 +150,10 @@ esp_err_t audio_output_init(void) {
                                                       I2S_SLOT_MODE_STEREO),
       .gpio_cfg =
           {
-              .mclk = gpio_cfg.i2s_sck >= 0 ? gpio_cfg.i2s_sck : I2S_GPIO_UNUSED,
-              .bclk = gpio_cfg.i2s_bck >= 0 ? gpio_cfg.i2s_bck : I2S_GPIO_UNUSED,
+              .mclk =
+                  gpio_cfg.i2s_sck >= 0 ? gpio_cfg.i2s_sck : I2S_GPIO_UNUSED,
+              .bclk =
+                  gpio_cfg.i2s_bck >= 0 ? gpio_cfg.i2s_bck : I2S_GPIO_UNUSED,
               .ws = gpio_cfg.i2s_ws >= 0 ? gpio_cfg.i2s_ws : I2S_GPIO_UNUSED,
               .dout = gpio_cfg.i2s_do >= 0 ? gpio_cfg.i2s_do : I2S_GPIO_UNUSED,
               .din = I2S_GPIO_UNUSED,
@@ -181,8 +183,8 @@ esp_err_t audio_output_init(void) {
   dac_on_i2s_started();
 
   ESP_LOGI(TAG, "I2S GPIO config: mclk=%d bck=%d ws=%d dout=%d gnd=%d vcc=%d",
-           gpio_cfg.i2s_sck, gpio_cfg.i2s_bck, gpio_cfg.i2s_ws,
-           gpio_cfg.i2s_do, gpio_cfg.i2s_gnd, gpio_cfg.i2s_vcc);
+           gpio_cfg.i2s_sck, gpio_cfg.i2s_bck, gpio_cfg.i2s_ws, gpio_cfg.i2s_do,
+           gpio_cfg.i2s_gnd, gpio_cfg.i2s_vcc);
 
   audio_resample_init(44100, OUTPUT_RATE, 2);
 

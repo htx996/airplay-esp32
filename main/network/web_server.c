@@ -38,10 +38,10 @@
 static const char *TAG = "web_server";
 static httpd_handle_t s_server = NULL;
 
-#define SPIFFS_CHUNK_SIZE 4096
-#define STATIC_FILE_BUFFER_MAX (96 * 1024)
-#define JSON_BODY_MAX     2048
-#define AP_IP_ADDR        0x0104A8C0
+#define SPIFFS_CHUNK_SIZE       4096
+#define STATIC_FILE_BUFFER_MAX  (96 * 1024)
+#define JSON_BODY_MAX           2048
+#define AP_IP_ADDR              0x0104A8C0
 #define STORAGE_PARTITION_LABEL "storage"
 #define STORAGE_WRITE_CHUNK     4096
 
@@ -59,7 +59,8 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
   if (stat(path, &st) == 0 && st.st_size > 0 &&
       st.st_size <= STATIC_FILE_BUFFER_MAX) {
     size_t file_size = (size_t)st.st_size;
-    char *file_buf = heap_caps_malloc(file_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *file_buf =
+        heap_caps_malloc(file_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!file_buf) {
       file_buf = heap_caps_malloc(file_size, MALLOC_CAP_8BIT);
     }
@@ -77,8 +78,7 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
   char *buf = heap_caps_malloc(SPIFFS_CHUNK_SIZE, MALLOC_CAP_8BIT);
   if (!buf) {
     fclose(f);
-    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                        "Out of memory");
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
     return ESP_FAIL;
   }
 
@@ -243,8 +243,7 @@ static bool parse_gpio_json_value(cJSON *item, int *value, const char **error) {
 
   char *parse_end = NULL;
   long parsed = strtol(start, &parse_end, 10);
-  while (parse_end && *parse_end &&
-         isspace((unsigned char)*parse_end)) {
+  while (parse_end && *parse_end && isspace((unsigned char)*parse_end)) {
     parse_end++;
   }
 
@@ -478,8 +477,7 @@ static esp_err_t airplay_metadata_post_handler(httpd_req_t *req) {
     } else if (!cJSON_IsBool(enabled)) {
       httpd_resp_set_status(req, HTTPD_400);
       cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error",
-                              "enabled must be a boolean");
+      cJSON_AddStringToObject(response, "error", "enabled must be a boolean");
     } else {
       bool requested = cJSON_IsTrue(enabled);
       esp_err_t err = settings_set_airplay_metadata_enabled(requested);
@@ -498,8 +496,7 @@ static esp_err_t airplay_metadata_post_handler(httpd_req_t *req) {
 
   char *json_str = cJSON_PrintUnformatted(response);
   httpd_resp_set_type(req, "application/json");
-  esp_err_t send_err =
-      httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  esp_err_t send_err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
   free(json_str);
   cJSON_Delete(response);
   return send_err;
@@ -537,8 +534,7 @@ static esp_err_t web_log_post_handler(httpd_req_t *req) {
     } else if (!cJSON_IsBool(enabled)) {
       httpd_resp_set_status(req, HTTPD_400);
       cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error",
-                              "enabled must be a boolean");
+      cJSON_AddStringToObject(response, "error", "enabled must be a boolean");
     } else {
       bool requested = cJSON_IsTrue(enabled);
       esp_err_t err = log_stream_set_enabled(requested);
@@ -557,8 +553,7 @@ static esp_err_t web_log_post_handler(httpd_req_t *req) {
 
   char *json_str = cJSON_PrintUnformatted(response);
   httpd_resp_set_type(req, "application/json");
-  esp_err_t send_err =
-      httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  esp_err_t send_err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
   free(json_str);
   cJSON_Delete(response);
   return send_err;
@@ -613,8 +608,7 @@ static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
 
   char *json_str = cJSON_PrintUnformatted(response);
   httpd_resp_set_type(req, "application/json");
-  esp_err_t send_err =
-      httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  esp_err_t send_err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
   free(json_str);
   cJSON_Delete(json);
   cJSON_Delete(response);
@@ -664,35 +658,31 @@ static esp_err_t gpio_config_post_handler(httpd_req_t *req) {
   const char *parse_error = NULL;
   bool should_restart = false;
 
-  bool ok = update_gpio_field(json, "i2s_sck", &config.i2s_sck, &parse_error) &&
-            update_gpio_field(json, "i2s_bck", &config.i2s_bck, &parse_error) &&
-            update_gpio_field(json, "i2s_ws", &config.i2s_ws, &parse_error) &&
-            update_gpio_field(json, "i2s_do", &config.i2s_do, &parse_error) &&
-            update_gpio_field(json, "i2s_gnd", &config.i2s_gnd, &parse_error) &&
-            update_gpio_field(json, "i2s_vcc", &config.i2s_vcc, &parse_error) &&
-            update_gpio_field(json, "dac_i2c_sda", &config.dac_i2c_sda,
-                              &parse_error) &&
-            update_gpio_field(json, "dac_i2c_scl", &config.dac_i2c_scl,
-                              &parse_error) &&
-            update_gpio_field(json, "jack", &config.jack, &parse_error) &&
-            update_gpio_field(json, "spkfault", &config.spkfault,
-                              &parse_error) &&
-            update_gpio_field(json, "mute", &config.mute, &parse_error) &&
-            update_gpio_field(json, "led_status", &config.led_status,
-                              &parse_error) &&
-            update_gpio_field(json, "led_error", &config.led_error,
-                              &parse_error) &&
-            update_gpio_field(json, "led_rgb", &config.led_rgb, &parse_error) &&
-            update_gpio_field(json, "btn_play_pause",
-                              &config.btn_play_pause, &parse_error) &&
-            update_gpio_field(json, "btn_volume_up",
-                              &config.btn_volume_up, &parse_error) &&
-            update_gpio_field(json, "btn_volume_down",
-                              &config.btn_volume_down, &parse_error) &&
-            update_gpio_field(json, "btn_next", &config.btn_next,
-                              &parse_error) &&
-            update_gpio_field(json, "btn_prev", &config.btn_prev,
-                              &parse_error);
+  bool ok =
+      update_gpio_field(json, "i2s_sck", &config.i2s_sck, &parse_error) &&
+      update_gpio_field(json, "i2s_bck", &config.i2s_bck, &parse_error) &&
+      update_gpio_field(json, "i2s_ws", &config.i2s_ws, &parse_error) &&
+      update_gpio_field(json, "i2s_do", &config.i2s_do, &parse_error) &&
+      update_gpio_field(json, "i2s_gnd", &config.i2s_gnd, &parse_error) &&
+      update_gpio_field(json, "i2s_vcc", &config.i2s_vcc, &parse_error) &&
+      update_gpio_field(json, "dac_i2c_sda", &config.dac_i2c_sda,
+                        &parse_error) &&
+      update_gpio_field(json, "dac_i2c_scl", &config.dac_i2c_scl,
+                        &parse_error) &&
+      update_gpio_field(json, "jack", &config.jack, &parse_error) &&
+      update_gpio_field(json, "spkfault", &config.spkfault, &parse_error) &&
+      update_gpio_field(json, "mute", &config.mute, &parse_error) &&
+      update_gpio_field(json, "led_status", &config.led_status, &parse_error) &&
+      update_gpio_field(json, "led_error", &config.led_error, &parse_error) &&
+      update_gpio_field(json, "led_rgb", &config.led_rgb, &parse_error) &&
+      update_gpio_field(json, "btn_play_pause", &config.btn_play_pause,
+                        &parse_error) &&
+      update_gpio_field(json, "btn_volume_up", &config.btn_volume_up,
+                        &parse_error) &&
+      update_gpio_field(json, "btn_volume_down", &config.btn_volume_down,
+                        &parse_error) &&
+      update_gpio_field(json, "btn_next", &config.btn_next, &parse_error) &&
+      update_gpio_field(json, "btn_prev", &config.btn_prev, &parse_error);
 
   cJSON *response = cJSON_CreateObject();
   if (!ok) {
@@ -758,7 +748,8 @@ static esp_err_t storage_update_handler(httpd_req_t *req) {
   bool reboot_after_update = storage_update_should_reboot(req);
 
   if (req->content_len == 0) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No storage image uploaded");
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "No storage image uploaded");
     return ESP_FAIL;
   }
 
@@ -771,10 +762,11 @@ static esp_err_t storage_update_handler(httpd_req_t *req) {
 
   if ((size_t)req->content_len != storage_partition->size) {
     char err_msg[160];
-    snprintf(err_msg, sizeof(err_msg),
-             "Image size mismatch: expected %u bytes for partition '%s', got %d",
-             (unsigned)storage_partition->size, STORAGE_PARTITION_LABEL,
-             req->content_len);
+    snprintf(
+        err_msg, sizeof(err_msg),
+        "Image size mismatch: expected %u bytes for partition '%s', got %d",
+        (unsigned)storage_partition->size, STORAGE_PARTITION_LABEL,
+        req->content_len);
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err_msg);
     return ESP_FAIL;
   }
@@ -827,10 +819,9 @@ static esp_err_t storage_update_handler(httpd_req_t *req) {
 
   for (size_t offset = 0; offset < (size_t)req->content_len;
        offset += STORAGE_WRITE_CHUNK) {
-    size_t chunk =
-        ((size_t)req->content_len - offset) < STORAGE_WRITE_CHUNK
-            ? (size_t)req->content_len - offset
-            : STORAGE_WRITE_CHUNK;
+    size_t chunk = ((size_t)req->content_len - offset) < STORAGE_WRITE_CHUNK
+                       ? (size_t)req->content_len - offset
+                       : STORAGE_WRITE_CHUNK;
     err = esp_partition_write(storage_partition, offset, image + offset, chunk);
     if (err != ESP_OK) {
       if (was_mounted) {
@@ -1333,38 +1324,35 @@ esp_err_t web_server_start(uint16_t port) {
                                  .handler = device_name_handler};
   httpd_register_uri_handler(s_server, &device_name_uri);
 
-  httpd_uri_t airplay_metadata_get_uri = {
-      .uri = "/api/airplay/metadata",
-      .method = HTTP_GET,
-      .handler = airplay_metadata_get_handler};
+  httpd_uri_t airplay_metadata_get_uri = {.uri = "/api/airplay/metadata",
+                                          .method = HTTP_GET,
+                                          .handler =
+                                              airplay_metadata_get_handler};
   httpd_register_uri_handler(s_server, &airplay_metadata_get_uri);
 
-  httpd_uri_t airplay_metadata_post_uri = {
-      .uri = "/api/airplay/metadata",
-      .method = HTTP_POST,
-      .handler = airplay_metadata_post_handler};
+  httpd_uri_t airplay_metadata_post_uri = {.uri = "/api/airplay/metadata",
+                                           .method = HTTP_POST,
+                                           .handler =
+                                               airplay_metadata_post_handler};
   httpd_register_uri_handler(s_server, &airplay_metadata_post_uri);
 
-  httpd_uri_t web_log_get_uri = {.uri = "/api/logs",
-                                 .method = HTTP_GET,
-                                 .handler = web_log_get_handler};
+  httpd_uri_t web_log_get_uri = {
+      .uri = "/api/logs", .method = HTTP_GET, .handler = web_log_get_handler};
   httpd_register_uri_handler(s_server, &web_log_get_uri);
 
-  httpd_uri_t web_log_post_uri = {.uri = "/api/logs",
-                                  .method = HTTP_POST,
-                                  .handler = web_log_post_handler};
+  httpd_uri_t web_log_post_uri = {
+      .uri = "/api/logs", .method = HTTP_POST, .handler = web_log_post_handler};
   httpd_register_uri_handler(s_server, &web_log_post_uri);
 
-  httpd_uri_t led_brightness_get_uri = {
-      .uri = "/api/led/brightness",
-      .method = HTTP_GET,
-      .handler = led_brightness_get_handler};
+  httpd_uri_t led_brightness_get_uri = {.uri = "/api/led/brightness",
+                                        .method = HTTP_GET,
+                                        .handler = led_brightness_get_handler};
   httpd_register_uri_handler(s_server, &led_brightness_get_uri);
 
-  httpd_uri_t led_brightness_post_uri = {
-      .uri = "/api/led/brightness",
-      .method = HTTP_POST,
-      .handler = led_brightness_post_handler};
+  httpd_uri_t led_brightness_post_uri = {.uri = "/api/led/brightness",
+                                         .method = HTTP_POST,
+                                         .handler =
+                                             led_brightness_post_handler};
   httpd_register_uri_handler(s_server, &led_brightness_post_uri);
 
   httpd_uri_t gpio_config_get_uri = {.uri = "/api/gpio/config",

@@ -110,8 +110,8 @@ static bool bplist_utf16_length(const char *value, size_t *units,
   return true;
 }
 
-static bool bplist_write_utf8_string(uint8_t *out, size_t capacity,
-                                     size_t *pos, const char *value) {
+static bool bplist_write_utf8_string(uint8_t *out, size_t capacity, size_t *pos,
+                                     const char *value) {
   size_t units;
   bool ascii_only;
   if (!bplist_utf16_length(value, &units, &ascii_only)) {

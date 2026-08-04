@@ -222,8 +222,7 @@ static void broadcast_task(void *arg) {
       }
       int fd = clients[i];
       esp_err_t err = ESP_ERR_INVALID_STATE;
-      if (httpd_ws_get_fd_info(s_server, fd) ==
-          HTTPD_WS_CLIENT_WEBSOCKET) {
+      if (httpd_ws_get_fd_info(s_server, fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
         err = httpd_ws_send_data(s_server, fd, &frame);
       }
       if (err != ESP_OK) {
@@ -290,7 +289,9 @@ esp_err_t log_stream_set_enabled(bool enabled) {
   return ESP_OK;
 }
 
-bool log_stream_is_enabled(void) { return s_capture_enabled; }
+bool log_stream_is_enabled(void) {
+  return s_capture_enabled;
+}
 
 esp_err_t log_stream_register(httpd_handle_t server) {
   s_server = server;

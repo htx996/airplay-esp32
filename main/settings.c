@@ -15,17 +15,17 @@ static const char *TAG = "settings";
 #ifdef CONFIG_BT_A2DP_ENABLE
 #define NVS_KEY_BT_VOLUME "bt_vol"
 #endif
-#define NVS_KEY_WIFI_SSID     "wifi_ssid"
-#define NVS_KEY_WIFI_PASSWORD "wifi_pass"
-#define NVS_KEY_DEVICE_NAME   "device_name"
-#define NVS_KEY_EQ_GAINS      "eq_gains"
-#define NVS_KEY_LED_BRIGHTNESS  "led_bright"
+#define NVS_KEY_WIFI_SSID        "wifi_ssid"
+#define NVS_KEY_WIFI_PASSWORD    "wifi_pass"
+#define NVS_KEY_DEVICE_NAME      "device_name"
+#define NVS_KEY_EQ_GAINS         "eq_gains"
+#define NVS_KEY_LED_BRIGHTNESS   "led_bright"
 #define NVS_KEY_METADATA_ENABLED "metadata_en"
-#define NVS_KEY_GPIO_CFG      "gpio_cfg"
-#define NVS_KEY_POWER_CYCLES  "pc_cycles"
-#define NVS_KEY_POWER_PENDING "pc_pending"
-#define NVS_KEY_POWER_ARM     "pc_arm"
-#define NVS_KEY_POWER_LEGACY  "boot_count"
+#define NVS_KEY_GPIO_CFG         "gpio_cfg"
+#define NVS_KEY_POWER_CYCLES     "pc_cycles"
+#define NVS_KEY_POWER_PENDING    "pc_pending"
+#define NVS_KEY_POWER_ARM        "pc_arm"
+#define NVS_KEY_POWER_LEGACY     "boot_count"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -111,8 +111,9 @@ static esp_err_t get_power_cycle_state_locked(nvs_handle_t nvs,
   return ESP_OK;
 }
 
-static esp_err_t set_power_cycle_state_locked(nvs_handle_t nvs,
-                                              const power_cycle_state_t *state) {
+static esp_err_t
+set_power_cycle_state_locked(nvs_handle_t nvs,
+                             const power_cycle_state_t *state) {
   if (!state) {
     return ESP_ERR_INVALID_ARG;
   }
@@ -471,8 +472,7 @@ esp_err_t settings_clear_wifi_credentials(void) {
   if (err == ESP_OK) {
     ESP_LOGI(TAG, "Cleared saved WiFi credentials");
   } else {
-    ESP_LOGE(TAG, "Failed to clear WiFi credentials: %s",
-             esp_err_to_name(err));
+    ESP_LOGE(TAG, "Failed to clear WiFi credentials: %s", esp_err_to_name(err));
   }
 
   return err;
@@ -495,8 +495,7 @@ esp_err_t settings_record_power_cycle_boot(bool *wifi_reset_triggered) {
   err = get_power_cycle_state_locked(nvs, &state);
   if (err != ESP_OK) {
     nvs_close(nvs);
-    ESP_LOGE(TAG, "Failed to read power-cycle state: %s",
-             esp_err_to_name(err));
+    ESP_LOGE(TAG, "Failed to read power-cycle state: %s", esp_err_to_name(err));
     return err;
   }
 
@@ -512,8 +511,7 @@ esp_err_t settings_record_power_cycle_boot(bool *wifi_reset_triggered) {
       err = nvs_commit(nvs);
     }
     if (err == ESP_OK) {
-      ESP_LOGI(TAG,
-               "Cleared power-cycle sequence after non-power reset (%d)",
+      ESP_LOGI(TAG, "Cleared power-cycle sequence after non-power reset (%d)",
                reason);
     }
     nvs_close(nvs);
@@ -561,7 +559,8 @@ esp_err_t settings_record_power_cycle_boot(bool *wifi_reset_triggered) {
     }
     if (err == ESP_OK) {
       ESP_LOGI(TAG, "Power-cycle sequence armed: %u/%d rounds completed",
-               state.completed_cycles, SETTINGS_POWER_CYCLE_WIFI_RESET_THRESHOLD);
+               state.completed_cycles,
+               SETTINGS_POWER_CYCLE_WIFI_RESET_THRESHOLD);
     }
   } else {
     power_cycle_state_t baseline = {0};

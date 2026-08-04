@@ -16,4 +16,3 @@ void software_eq_set_sample_rate(uint32_t sample_rate);
 void software_eq_process(int16_t *pcm, size_t frame_count);
 void software_eq_clear_state(void);
 bool software_eq_is_active(void);
-

@@ -25,7 +25,7 @@ static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_FAIL_BIT      BIT1
 
 // lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
-#define DHCP_HOSTNAME_MAX_LEN 31
+#define DHCP_HOSTNAME_MAX_LEN    31
 #define WIFI_CONNECT_WATCHDOG_MS 15000U
 
 static uint32_t s_retry_num = 0;
@@ -71,8 +71,7 @@ static bool connect_worker_is_current(uint32_t generation) {
 
 static void finish_connect_worker(uint32_t generation) {
   portENTER_CRITICAL(&s_wifi_state_lock);
-  if (s_connect_worker_running &&
-      s_connect_worker_generation == generation) {
+  if (s_connect_worker_running && s_connect_worker_generation == generation) {
     s_connect_worker_running = false;
   }
   portEXIT_CRITICAL(&s_wifi_state_lock);
@@ -181,8 +180,8 @@ static void arm_retry_timer(uint32_t delay_ms, const char *reason) {
   }
 
   ESP_LOGI(TAG, "%s in %lu ms", reason, (unsigned long)delay_ms);
-  esp_err_t err = esp_timer_start_once(s_retry_timer,
-                                       (uint64_t)delay_ms * 1000ULL);
+  esp_err_t err =
+      esp_timer_start_once(s_retry_timer, (uint64_t)delay_ms * 1000ULL);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Failed to start retry timer: %s", esp_err_to_name(err));
   }
@@ -212,8 +211,7 @@ static esp_err_t wifi_enable_ap_mode_internal(bool manual) {
     return ESP_ERR_TIMEOUT;
   }
 
-  bool previous_owner =
-      manual ? s_manual_ap_active : s_fallback_ap_active;
+  bool previous_owner = manual ? s_manual_ap_active : s_fallback_ap_active;
   if (manual) {
     s_manual_ap_active = true;
   } else {
@@ -312,7 +310,8 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     if (sta_config_has_ssid()) {
       start_scan_connect_task("wifi_start");
     } else {
-      ESP_LOGI(TAG, "No saved WiFi credentials; AP provisioning remains active");
+      ESP_LOGI(TAG,
+               "No saved WiFi credentials; AP provisioning remains active");
     }
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -366,15 +365,15 @@ static esp_err_t wifi_connect_serialized(uint32_t generation) {
     return ESP_ERR_TIMEOUT;
   }
 
-  esp_err_t err = connect_worker_is_current(generation)
-                      ? esp_wifi_connect()
-                      : ESP_ERR_INVALID_STATE;
+  esp_err_t err = connect_worker_is_current(generation) ? esp_wifi_connect()
+                                                        : ESP_ERR_INVALID_STATE;
   xSemaphoreGive(s_scan_mutex);
   return err;
 }
 
 // One-shot worker. Normal retries let the WiFi driver choose an AP; a periodic
-// explicit scan refreshes a stale mesh/BSSID choice without scanning every time.
+// explicit scan refreshes a stale mesh/BSSID choice without scanning every
+// time.
 static void scan_and_connect_task(void *arg) {
   uint32_t generation = (uint32_t)(uintptr_t)arg;
   wifi_config_t cfg;
@@ -388,12 +387,10 @@ static void scan_and_connect_task(void *arg) {
   }
 
   uint32_t attempt = ++s_retry_num;
-  ESP_LOGI(TAG, "Starting STA connection attempt %lu",
-           (unsigned long)attempt);
+  ESP_LOGI(TAG, "Starting STA connection attempt %lu", (unsigned long)attempt);
 
   if (connect_worker_is_current(generation) &&
-      wifi_reconnect_should_enable_fallback(attempt) &&
-      !s_fallback_ap_active) {
+      wifi_reconnect_should_enable_fallback(attempt) && !s_fallback_ap_active) {
     ESP_LOGW(TAG, "STA still offline; enabling fallback AP+STA");
     esp_err_t ap_err = wifi_enable_ap_mode_internal(false);
     if (ap_err != ESP_OK) {
@@ -410,10 +407,9 @@ static void scan_and_connect_task(void *arg) {
 
   if (wifi_reconnect_should_refresh_bssid(attempt)) {
     if (xSemaphoreTake(s_scan_mutex, pdMS_TO_TICKS(10000)) == pdTRUE) {
-      esp_err_t scan_err =
-          connect_worker_is_current(generation)
-              ? wifi_select_best_ap((char *)cfg.sta.ssid)
-              : ESP_ERR_INVALID_STATE;
+      esp_err_t scan_err = connect_worker_is_current(generation)
+                               ? wifi_select_best_ap((char *)cfg.sta.ssid)
+                               : ESP_ERR_INVALID_STATE;
       xSemaphoreGive(s_scan_mutex);
       if (scan_err != ESP_OK) {
         ESP_LOGW(TAG, "Target SSID refresh failed: %s",
@@ -438,8 +434,7 @@ static void scan_and_connect_task(void *arg) {
       schedule_retry();
     }
   } else if (!s_sta_connected) {
-    arm_retry_timer(WIFI_CONNECT_WATCHDOG_MS,
-                    "Arming STA connection watchdog");
+    arm_retry_timer(WIFI_CONNECT_WATCHDOG_MS, "Arming STA connection watchdog");
   }
   vTaskDelete(NULL);
 }
@@ -631,8 +626,7 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   s_fallback_ap_active = true;
   s_manual_ap_active = false;
   invalidate_connect_workers();
-  xEventGroupClearBits(s_wifi_event_group,
-                       WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
+  xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
 
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));

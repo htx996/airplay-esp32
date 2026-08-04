@@ -9,7 +9,7 @@
  */
 
 // Default device name (used if none configured)
-#define SETTINGS_DEFAULT_DEVICE_NAME "ESP32 AirPlay"
+#define SETTINGS_DEFAULT_DEVICE_NAME              "ESP32 AirPlay"
 #define SETTINGS_POWER_CYCLE_WIFI_RESET_THRESHOLD 5
 #define SETTINGS_POWER_CYCLE_RESET_WINDOW_MS      5000
 
