@@ -51,10 +51,11 @@ class RealtimeAudioResilienceContractTests(unittest.TestCase):
 
     def test_realtime_task_priorities_preserve_core_binding(self) -> None:
         output = read("main/audio/audio_output.c")
+        output_header = read("main/audio/audio_output.h")
         realtime = read("main/audio/audio_stream_realtime.c")
 
-        self.assertIn("#define PLAYBACK_TASK_PRIORITY 9", output)
-        self.assertIn("PLAYBACK_TASK_PRIORITY,", output)
+        self.assertIn("#define AUDIO_PLAYBACK_TASK_PRIORITY 9", output_header)
+        self.assertIn("AUDIO_PLAYBACK_TASK_PRIORITY,", output)
         self.assertRegex(
             realtime,
             r'receiver_task,\s*"audio_recv",\s*AUDIO_RECV_STACK_SIZE,\s*'

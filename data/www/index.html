@@ -353,6 +353,18 @@ body::after{
   line-height:1.45;
 }
 
+.channel-mode-select{
+  flex:0 0 150px;
+  min-height:42px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:0 36px 0 14px;
+  color:var(--text);
+  background:var(--input-bg);
+  font:inherit;
+  outline:none;
+}
+
 .switch{
   position:relative;
   flex:0 0 auto;
@@ -1288,6 +1300,7 @@ a.btn{
 input[type=text],
 input[type=password],
 .eq-preset-row select,
+.channel-mode-select,
 .picker-box{
   border-color:var(--line);
   background:
@@ -1491,10 +1504,11 @@ input[type=range]:focus-visible{
 
   .btn:not(:disabled):hover,
   a.btn:hover,
-  input[type=text]:hover,
-  input[type=password]:hover,
-  .eq-preset-row select:hover,
-  .picker-box:not(:disabled):hover,
+    input[type=text]:hover,
+    input[type=password]:hover,
+    .eq-preset-row select:hover,
+    .channel-mode-select:hover,
+    .picker-box:not(:disabled):hover,
   .selected-file-remove:not(:disabled):hover,
   .switch:has(input:not(:disabled)):hover,
   .brightness-slider:not(:disabled):hover,
@@ -1505,6 +1519,7 @@ input[type=range]:focus-visible{
   input[type=text]:hover,
   input[type=password]:hover,
   .eq-preset-row select:hover,
+  .channel-mode-select:hover,
   .picker-box:not(:disabled):hover{
     border-color:rgba(112,207,255,0.48);
     box-shadow:inset 0 1px 0 rgba(255,255,255,0.18),0 16px 30px rgba(10,132,255,0.12);
@@ -1736,6 +1751,7 @@ select:disabled{
   .eq-sliders{min-width:720px}
   .runtime-control{align-items:stretch;flex-direction:column}
   .runtime-control .switch{align-self:flex-end}
+  .channel-mode-select{width:100%;flex-basis:auto}
   .ota-pane > .btn-row{grid-template-columns:1fr}
 }
 </style>
@@ -1793,6 +1809,19 @@ select:disabled{
         </div>
       </div>
       <div id="name-msg"></div>
+      <div class="runtime-control">
+        <div class="runtime-copy">
+          <strong>输出声道</strong>
+          <span>选择立体声、左声道、右声道或单声道输出。</span>
+        </div>
+        <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" disabled onchange="saveOutputChannel()">
+          <option value="0">立体声</option>
+          <option value="1">仅左声道</option>
+          <option value="2">仅右声道</option>
+          <option value="3">单声道（左+右）</option>
+        </select>
+      </div>
+      <div id="audio-channel-msg"></div>
       <div class="runtime-control brightness-control">
         <div class="runtime-copy">
           <strong>LED 亮度</strong>
@@ -2150,6 +2179,48 @@ async function loadEQ() {
     if (location.protocol !== 'file:') {
       msg('eq-msg', '读取均衡器设置失败', 'err');
     }
+  }
+}
+
+async function loadOutputChannel() {
+  var select = document.getElementById('audio-channel-mode');
+  if (!select) return;
+  try {
+    var resp = await fetch('/api/audio/channel');
+    var data = await resp.json();
+    if (!data.success) throw new Error(data.error || '读取失败');
+    select.value = String(data.mode);
+    select.disabled = !!data.locked;
+    select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
+  } catch (e) {
+    select.disabled = true;
+    if (location.protocol !== 'file:') {
+      msg('audio-channel-msg', '读取输出声道失败', 'err');
+    }
+  }
+}
+
+async function saveOutputChannel() {
+  var select = document.getElementById('audio-channel-mode');
+  if (!select) return;
+  select.disabled = true;
+  try {
+    var resp = await fetch('/api/audio/channel', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: Number(select.value)})
+    });
+    var data = await resp.json();
+    if (!data.success) throw new Error(data.error || '保存失败');
+    select.value = String(data.mode);
+    select.disabled = !!data.locked;
+    select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
+    msg('audio-channel-msg', '输出声道已保存', 'ok');
+  } catch (e) {
+    msg('audio-channel-msg', e.message || '保存输出声道失败', 'err');
+    await loadOutputChannel();
+  } finally {
+    if (!select.title) select.disabled = false;
   }
 }
 
@@ -3112,6 +3183,7 @@ window.onload = function() {
   };
 
   loadInfo();
+  loadOutputChannel();
   loadBrightness();
   loadAirPlayMetadataConfig();
   loadWebLogConfig();

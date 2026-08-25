@@ -16,6 +16,7 @@
 #include "esp_eth_netif_glue.h"
 #include "esp_eth_phy.h"
 #include "esp_mac.h"
+#include "board_utils.h"
 #include "iot_board.h"
 
 #include <string.h>
@@ -128,6 +129,10 @@ esp_err_t ethernet_init(void) {
   w5500_config.int_gpio_num = BOARD_ETH_INT_GPIO;
 #if BOARD_ETH_INT_GPIO < 0
   w5500_config.poll_period_ms = 10;
+#else
+  // The W5500 driver registers its own per-pin handler, so the shared ISR
+  // service must already exist (boards without a fault pin don't install it).
+  board_gpio_isr_init();
 #endif
 
   // Create MAC instance
@@ -198,24 +203,7 @@ void ethernet_set_hostname(const char *device_name) {
     return;
   }
   char hostname[DHCP_HOSTNAME_MAX_LEN + 1];
-  size_t j = 0;
-  for (size_t i = 0; device_name[i] && j < sizeof(hostname) - 1; i++) {
-    char c = device_name[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9')) {
-      hostname[j++] = c;
-    } else if (j > 0 && hostname[j - 1] != '-') {
-      hostname[j++] = '-';
-    }
-  }
-  while (j > 0 && hostname[j - 1] == '-') {
-    j--;
-  }
-  if (j == 0) {
-    strlcpy(hostname, "esp32-airplay", sizeof(hostname));
-  } else {
-    hostname[j] = '\0';
-  }
+  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
   esp_err_t err = esp_netif_set_hostname(s_eth_netif, hostname);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to set hostname '%s': %s", hostname,

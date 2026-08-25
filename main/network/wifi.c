@@ -124,33 +124,12 @@ static void start_scan_connect_task(const char *task_name) {
   }
 }
 
-static void sanitize_hostname(const char *name, char *out, size_t out_len) {
-  size_t j = 0;
-  for (size_t i = 0; name[i] && j < out_len - 1; i++) {
-    char c = name[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9')) {
-      out[j++] = c;
-    } else if (j > 0 && out[j - 1] != '-') {
-      out[j++] = '-';
-    }
-  }
-  while (j > 0 && out[j - 1] == '-') {
-    j--;
-  }
-  if (j == 0) {
-    strlcpy(out, "esp32-airplay", out_len);
-    return;
-  }
-  out[j] = '\0';
-}
-
 void wifi_set_hostname(const char *device_name) {
   if (!s_sta_netif || !device_name) {
     return;
   }
   char hostname[DHCP_HOSTNAME_MAX_LEN + 1];
-  sanitize_hostname(device_name, hostname, sizeof(hostname));
+  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
   esp_err_t err = esp_netif_set_hostname(s_sta_netif, hostname);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to set hostname '%s': %s", hostname,
@@ -490,6 +469,36 @@ static esp_err_t wifi_select_best_ap(const char *ssid) {
       best_idx = i;
     }
   }
+
+#if CONFIG_WIFI_PREFER_5GHZ
+  // Prefer the 5 GHz band when the same SSID is present on both bands.
+  // 5 GHz APs use channels above 14; 2.4 GHz uses channels 1-14. Pick the
+  // strongest AP in each band, then favour 5 GHz unless it is too weak and a
+  // 2.4 GHz AP is available (in which case 2.4 GHz is the more reliable link).
+  int best_5g = -1;
+  int best_24 = -1;
+  for (int i = 0; i < ap_count; i++) {
+    if (ap_list[i].primary > 14) {
+      if (best_5g < 0 || ap_list[i].rssi > ap_list[best_5g].rssi) {
+        best_5g = i;
+      }
+    } else {
+      if (best_24 < 0 || ap_list[i].rssi > ap_list[best_24].rssi) {
+        best_24 = i;
+      }
+    }
+  }
+  if (best_5g >= 0 && (best_24 < 0 || ap_list[best_5g].rssi >=
+                                          CONFIG_WIFI_PREFER_5GHZ_MIN_RSSI)) {
+    best_idx = best_5g;
+    ESP_LOGI(TAG, "Preferring 5 GHz AP (rssi=%d, ch=%d)", ap_list[best_5g].rssi,
+             ap_list[best_5g].primary);
+  } else if (best_5g >= 0) {
+    ESP_LOGI(TAG, "5 GHz AP too weak (rssi=%d < %d), falling back to 2.4 GHz",
+             ap_list[best_5g].rssi, CONFIG_WIFI_PREFER_5GHZ_MIN_RSSI);
+    best_idx = best_24;
+  }
+#endif
 
   ESP_LOGI(TAG, "Found %d APs for SSID '%s', best: " MACSTR " (rssi=%d, ch=%d)",
            ap_count, ssid, MAC2STR(ap_list[best_idx].bssid),

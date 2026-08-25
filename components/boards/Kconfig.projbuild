@@ -4,6 +4,7 @@ menu "Board Configuration"
         default BOARD_ESP32_GENERIC if IDF_TARGET_ESP32
         default BOARD_ESP32S2_GENERIC if IDF_TARGET_ESP32S2
         default BOARD_ESP32S3_GENERIC if IDF_TARGET_ESP32S3
+        default BOARD_ESP32C5_XIAO if IDF_TARGET_ESP32C5
         default BOARD_WAVESHARE_ESP32P4 if IDF_TARGET_ESP32P4
 
         config BOARD_SQUEEZEAMP
@@ -22,6 +23,10 @@ menu "Board Configuration"
             bool "ESP32-S3 Generic"
             depends on IDF_TARGET_ESP32S3
 
+        config BOARD_ESP32C5_XIAO
+            bool "Seeed XIAO ESP32-C5"
+            depends on IDF_TARGET_ESP32C5
+
         config BOARD_ESP32_GENERIC
             bool "ESP32 Board with >4M PSRAM"
             depends on IDF_TARGET_ESP32
@@ -32,6 +37,10 @@ menu "Board Configuration"
 
         config BOARD_ESPARAGUS_AUDIO_BRICK_S3
             bool "Esparagus Audio Brick (ESP32-S3, TAS58xx)"
+            depends on IDF_TARGET_ESP32S3
+
+        config BOARD_ESPARAGUS_AUDIO_BRICK_DUAL_DAC
+            bool "Esparagus Audio Brick Dual DAC (ESP32-S3, 2x TAS5825M)"
             depends on IDF_TARGET_ESP32S3
 
         config BOARD_WAVESHARE_ESP32P4
@@ -58,9 +67,11 @@ menu "Board Configuration"
         default "squeezeamp" if BOARD_SQUEEZEAMP_4M
         default "esp32s2-generic" if BOARD_ESP32S2_GENERIC
         default "esp32s3-generic" if BOARD_ESP32S3_GENERIC
+        default "esp32c5-xiao" if BOARD_ESP32C5_XIAO
         default "esp32-generic" if BOARD_ESP32_GENERIC
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK_S3
+        default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK_DUAL_DAC
         default "waveshare-esp32p4" if BOARD_WAVESHARE_ESP32P4
         default "waveshare-esp32s3" if BOARD_WAVESHARE_ESP32S3_TOUCH_LCD_154
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_LOUDER
@@ -155,6 +166,21 @@ menu "Board Configuration"
                 default -1
                 help
                     I2C clock GPIO pin for DAC control. Set to -1 if not used.
+
+            config DAC_PDN_GPIO
+                int "DAC power-down (PDN) GPIO"
+                default -1
+                help
+                    Active-low power-down/enable GPIO of the (primary) DAC.
+                    Driven high at boot to release the chip from shutdown.
+                    Set to -1 if the pin is hard-wired on the board.
+
+            config DAC_PDN2_GPIO
+                int "Secondary DAC power-down (PDN) GPIO"
+                default -1
+                help
+                    Same as DAC_PDN_GPIO but for the second DAC on dual-DAC
+                    boards. Set to -1 if there is no second DAC.
 
             config JACK_GPIO
                 int "Headphone Jack Detection GPIO"

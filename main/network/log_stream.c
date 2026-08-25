@@ -163,14 +163,33 @@ static esp_err_t ws_log_handler(httpd_req_t *req) {
     return ESP_OK;
   }
 
-  /* We only stream logs out; ignore any incoming frames. */
+  /* Drain browser frames fully so the next masked frame starts aligned. */
   int fd = httpd_req_to_sockfd(req);
   httpd_ws_frame_t frame = {0};
   esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
-  if (err != ESP_OK || frame.type == HTTPD_WS_TYPE_CLOSE) {
+  if (err != ESP_OK) {
+    remove_client_fd(fd);
+    return ESP_OK;
+  }
+
+  if (frame.len > 0) {
+    uint8_t payload[128];
+    if (frame.len > sizeof(payload)) {
+      remove_client_fd(fd);
+      return ESP_FAIL;
+    }
+    frame.payload = payload;
+    err = httpd_ws_recv_frame(req, &frame, sizeof(payload));
+    if (err != ESP_OK) {
+      remove_client_fd(fd);
+      return ESP_OK;
+    }
+  }
+
+  if (frame.type == HTTPD_WS_TYPE_CLOSE) {
     remove_client_fd(fd);
   }
-  return err;
+  return ESP_OK;
 }
 
 /* ------------------------------------------------------------------ */
