@@ -667,7 +667,6 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
       }
     }
 
-
     if (timing->anchor_valid && format->sample_rate > 0) {
       int64_t early_us = 0;
       if (compute_early_us(timing, format, hdr->rtp_timestamp, sync_mode,
@@ -678,9 +677,9 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
         int64_t frame_period_us =
             ((int64_t)frame_samples * 1000000LL) / format->sample_rate;
         int64_t strict_us = frame_period_us / 2;
-        int64_t release_us =
-            (frame_was_held || dropped_late || gap) ? strict_us
-                                                    : timing_threshold_us;
+        int64_t release_us = (frame_was_held || dropped_late || gap)
+                                 ? strict_us
+                                 : timing_threshold_us;
         int64_t late_limit_us =
             dropped_late ? -strict_us : -timing_threshold_us;
 
@@ -877,7 +876,6 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
       timing->quick_start = false;
       ESP_LOGI(TAG, "Playout started%s: rtp=%" PRIu32,
                was_quick ? " (quick_start)" : "", played_rtp_timestamp);
-
     }
 
     if (timing->late_drop_active) {

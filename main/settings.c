@@ -28,14 +28,14 @@ static const char *TAG = "settings";
 #define NVS_KEY_POWER_PENDING    "pc_pending"
 #define NVS_KEY_POWER_ARM        "pc_arm"
 #define NVS_KEY_POWER_LEGACY     "boot_count"
-#define NVS_KEY_CHANNEL_MODE   "chan_mode"
-#define NVS_KEY_SUB_OFFSET     "sub_off"
-#define NVS_KEY_SUB_XOVER      "sub_xo"
-#define NVS_KEY_SUB_EQ         "sub_eq"
-#define NVS_KEY_BIAMP_XOVER    "ba_xo"
-#define NVS_KEY_BIAMP_SWAP     "ba_swap"
-#define NVS_KEY_BIAMP_EQ       "ba_eq"
-#define NVS_KEY_DUAL_MODE      "dual_mode"
+#define NVS_KEY_CHANNEL_MODE     "chan_mode"
+#define NVS_KEY_SUB_OFFSET       "sub_off"
+#define NVS_KEY_SUB_XOVER        "sub_xo"
+#define NVS_KEY_SUB_EQ           "sub_eq"
+#define NVS_KEY_BIAMP_XOVER      "ba_xo"
+#define NVS_KEY_BIAMP_SWAP       "ba_swap"
+#define NVS_KEY_BIAMP_EQ         "ba_eq"
+#define NVS_KEY_DUAL_MODE        "dual_mode"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64

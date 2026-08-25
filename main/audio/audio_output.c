@@ -24,9 +24,9 @@
 #include "dac_tas57xx.h"
 #endif
 
-#define TAG                    "audio_output"
-#define OUTPUT_RATE            CONFIG_OUTPUT_SAMPLE_RATE_HZ
-#define FRAME_SAMPLES          352
+#define TAG           "audio_output"
+#define OUTPUT_RATE   CONFIG_OUTPUT_SAMPLE_RATE_HZ
+#define FRAME_SAMPLES 352
 
 // DMA ring-buffer configuration.  Total DMA latency (in samples) is
 //   I2S_DMA_DESC_NUM × I2S_DMA_FRAME_NUM
