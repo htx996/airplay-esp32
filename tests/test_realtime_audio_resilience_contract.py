@@ -39,13 +39,13 @@ class RealtimeAudioResilienceContractTests(unittest.TestCase):
             "CONFIG_ESP_WIFI_RX_BA_WIN=16",
             "CONFIG_LWIP_UDP_RECVMBOX_SIZE=32",
         )
-        defaults = read("sdkconfig.defaults.esp32s3")
+        defaults = read("config/sdkconfig.defaults.esp32s3")
         platformio = read("platformio.ini")
 
         for setting in expected:
             self.assertIn(setting, defaults)
         self.assertIn(
-            '"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.esp32s3"',
+            '"-DSDKCONFIG_DEFAULTS=config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3"',
             platformio,
         )
 

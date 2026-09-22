@@ -18,7 +18,7 @@ class RuntimeControlContractTests(unittest.TestCase):
         cls.server = read("main/network/web_server.c")
         cls.led = read("main/led.c")
         cls.kconfig = read("main/Kconfig.projbuild")
-        cls.s3_defaults = read("sdkconfig.defaults.esp32s3")
+        cls.s3_defaults = read("config/sdkconfig.defaults.esp32s3")
 
     def test_log_controls_and_api_are_present(self) -> None:
         for token in (
