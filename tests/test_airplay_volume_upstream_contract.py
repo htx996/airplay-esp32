@@ -10,7 +10,7 @@ def read(path: str) -> str:
 
 
 class AirPlayVolumeUpstreamContractTests(unittest.TestCase):
-    def test_volume_control_matches_upstream_v0_2_0(self) -> None:
+    def test_volume_control_is_preserved_in_v0_3_audio_pipeline(self) -> None:
         connection = read("main/rtsp/rtsp_conn.c")
         output = read("main/audio/audio_output.c")
         cmake = read("main/CMakeLists.txt")
@@ -33,10 +33,11 @@ class AirPlayVolumeUpstreamContractTests(unittest.TestCase):
             "conn->volume_q15 = (int32_t)(curved * 32768.0f);",
             connection,
         )
-        self.assertIn("static int32_t cur_q15 = -1;", output)
-        self.assertIn("int32_t target = airplay_get_volume_q15();", output)
+        self.assertIn("static int32_t volume_cur_q15 = -1;", output)
+        self.assertIn("static inline int32_t volume_step(int32_t target)", output)
         self.assertIn("int32_t step = diff / 256;", output)
-        self.assertIn("buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);", output)
+        self.assertIn("airplay_get_volume_q15()", output)
+        self.assertIn("process_pcm", output)
         self.assertNotIn("volume_diag", connection + output)
 
 

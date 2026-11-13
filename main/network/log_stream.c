@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /**
  * WebSocket-based log streaming over HTTP.
  *
@@ -9,6 +12,7 @@
 #include "log_stream.h"
 #include "settings.h"
 #include "spiram_task.h"
+#include "web_server.h"
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -105,17 +109,42 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
   return ret;
 }
 
-static esp_err_t ws_log_handler(httpd_req_t *req) {
-  if (req->method == HTTP_GET) {
-    // The browser reconnects automatically after a device or Wi-Fi restart.
-    // Restore capture here so that reconnecting to /ws/logs is sufficient;
-    // the page must not depend on a separate API toggle surviving reboot.
-    esp_err_t capture_err = log_stream_set_enabled(true);
-    if (capture_err != ESP_OK) {
-      ESP_LOGW("log_stream", "Could not enable capture on reconnect: %s",
-               esp_err_to_name(capture_err));
-    }
+/* ------------------------------------------------------------------ */
+/*  WebSocket handler                                                  */
+/* ------------------------------------------------------------------ */
 
+#ifdef CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT
+/* Identity tag for a session that handshook on /ws/logs.  Only the address is
+ * ever compared; nothing dereferences it, so reading it from the broadcast
+ * task cannot race a session teardown. */
+static const char s_log_client_tag[] = "log_stream/ws";
+
+/* httpd frees a session context with free() when no free function is given,
+ * and the tag above is static storage, so it needs a no-op. */
+static void log_client_tag_free(void *ctx) {
+  (void)ctx;
+}
+
+/* The server answers the WebSocket handshake itself and does not invoke the
+ * URI handler for it, so this is where a viewer is recognised.  Tagging the
+ * session is what keeps log frames off the other WebSocket endpoints: every
+ * socket on the server looks alike to httpd_ws_get_fd_info(), and writing a
+ * log frame into, say, the Sendspin socket both corrupts that protocol and
+ * interleaves with its own writes.  Without the option there is only ever
+ * one WebSocket endpoint, so every WebSocket socket is a viewer. */
+static esp_err_t ws_log_connected(httpd_req_t *req) {
+  req->sess_ctx = (void *)s_log_client_tag;
+  req->free_ctx = log_client_tag_free;
+  ESP_LOGI("log_stream", "WebSocket client connected (fd=%d)",
+           httpd_req_to_sockfd(req));
+  return ESP_OK;
+}
+#endif
+
+static esp_err_t ws_log_handler(httpd_req_t *req) {
+  /* Only a plain HTTP GET reaches here now; a real handshake is handled by
+   * the server and reported through ws_log_connected() above. */
+  if (req->method == HTTP_GET) {
     ESP_LOGI("log_stream", "WebSocket client connected (fd=%d)",
              httpd_req_to_sockfd(req));
     return ESP_OK;
@@ -156,24 +185,30 @@ static void broadcast_task(void *arg) {
       continue;
     }
 
-    /* Discover active sessions on every pass. Socket descriptors are reused by
-     * lwIP, so retaining them after a disconnect can alias a later HTTP
-     * request or a new WebSocket connection. */
-    int clients[CONFIG_LWIP_MAX_SOCKETS];
-    size_t client_count = CONFIG_LWIP_MAX_SOCKETS;
-    if (httpd_get_client_list(s_server, &client_count, clients) != ESP_OK) {
+    /* Discover active viewers fresh each tick.  A client that disconnected
+     * simply stops appearing here, so log frames can never be sent to a
+     * reused fd now serving an unrelated request: httpd clears the session
+     * context when it frees the session, so the tag cannot outlive it. */
+    int fds[CONFIG_LWIP_MAX_SOCKETS];
+    size_t fd_count = CONFIG_LWIP_MAX_SOCKETS;
+    if (httpd_get_client_list(s_server, &fd_count, fds) != ESP_OK) {
       continue;
     }
 
-    bool has_websocket = false;
-    for (size_t i = 0; i < client_count; i++) {
-      if (httpd_ws_get_fd_info(s_server, clients[i]) ==
-          HTTPD_WS_CLIENT_WEBSOCKET) {
-        has_websocket = true;
-        break;
+    int ws_fds[CONFIG_LWIP_MAX_SOCKETS];
+    size_t ws_count = 0;
+    for (size_t i = 0; i < fd_count; i++) {
+      if (httpd_ws_get_fd_info(s_server, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        continue;
       }
+#ifdef CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT
+      if (httpd_sess_get_ctx(s_server, fds[i]) != (void *)s_log_client_tag) {
+        continue;
+      }
+#endif
+      ws_fds[ws_count++] = fds[i];
     }
-    if (!has_websocket) {
+    if (ws_count == 0) {
       continue;
     }
 
@@ -185,9 +220,6 @@ static void broadcast_task(void *arg) {
     if (len == 0) {
       continue;
     }
-    if (!s_capture_enabled) {
-      continue;
-    }
 
     httpd_ws_frame_t frame = {
         .type = HTTPD_WS_TYPE_TEXT,
@@ -195,13 +227,15 @@ static void broadcast_task(void *arg) {
         .len = len,
     };
 
-    for (size_t i = 0; i < client_count; i++) {
+    for (size_t i = 0; i < ws_count; i++) {
       if (!s_capture_enabled) {
         break;
       }
-      int fd = clients[i];
-      if (httpd_ws_get_fd_info(s_server, fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
-        (void)httpd_ws_send_data(s_server, fd, &frame);
+      esp_err_t err =
+          httpd_ws_send_frame_async(s_server, ws_fds[i], &frame);
+      if (err != ESP_OK) {
+        ESP_LOGD("log_stream", "WS send to fd=%d failed: %s", ws_fds[i],
+                 esp_err_to_name(err));
       }
     }
   }
@@ -265,6 +299,14 @@ bool log_stream_is_enabled(void) {
   return s_capture_enabled;
 }
 
+#ifdef CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
+/* A browser lets any site open a WebSocket to any address, so the handshake
+ * is where another site is turned away; afterwards the stream is just sent. */
+static esp_err_t ws_log_allowed(httpd_req_t *req) {
+  return web_request_trusted(req) ? ESP_OK : ESP_FAIL;
+}
+#endif
+
 esp_err_t log_stream_register(httpd_handle_t server) {
   s_server = server;
 
@@ -273,6 +315,12 @@ esp_err_t log_stream_register(httpd_handle_t server) {
       .method = HTTP_GET,
       .handler = ws_log_handler,
       .is_websocket = true,
+#ifdef CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
+      .ws_pre_handshake_cb = ws_log_allowed,
+#endif
+#ifdef CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT
+      .ws_post_handshake_cb = ws_log_connected,
+#endif
   };
   esp_err_t err = httpd_register_uri_handler(server, &ws_uri);
   if (err != ESP_OK) {

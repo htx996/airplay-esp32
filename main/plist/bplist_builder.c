@@ -1,7 +1,14 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <stdint.h>
 #include <string.h>
 
 #include "audio_stream.h"
 #include "plist.h"
+
+/* No terminator. */
+static const uint8_t BPLIST_MAGIC[8] = {'b', 'p', 'l', 'i', 's', 't', '0', '0'};
 
 static bool bplist_has_room(size_t pos, size_t need, size_t capacity) {
   return pos <= capacity && need <= capacity - pos;
@@ -43,102 +50,103 @@ static bool bplist_write_ascii_string(uint8_t *out, size_t capacity,
       !bplist_has_room(*pos, len, capacity)) {
     return false;
   }
+  // Length-prefixed, no terminator.
+  // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
   memcpy(out + *pos, value, len);
   *pos += len;
   return true;
 }
 
-static bool utf8_decode_next(const uint8_t **cursor, uint32_t *codepoint) {
-  const uint8_t *p = *cursor;
-  uint32_t value;
-  size_t length;
-  uint32_t minimum;
+static bool bplist_utf8_next(const char **cursor, uint32_t *codepoint) {
+  const uint8_t *s = (const uint8_t *)*cursor;
+  uint32_t cp;
+  size_t n;
 
-  if (p[0] < 0x80) {
-    value = p[0];
-    length = 1;
-    minimum = 0;
-  } else if ((p[0] & 0xE0) == 0xC0) {
-    value = p[0] & 0x1F;
-    length = 2;
-    minimum = 0x80;
-  } else if ((p[0] & 0xF0) == 0xE0) {
-    value = p[0] & 0x0F;
-    length = 3;
-    minimum = 0x800;
-  } else if ((p[0] & 0xF8) == 0xF0) {
-    value = p[0] & 0x07;
-    length = 4;
-    minimum = 0x10000;
+  if (s[0] < 0x80) {
+    cp = s[0];
+    n = 1;
+  } else if ((s[0] & 0xE0) == 0xC0) {
+    if (s[1] == 0 || (s[1] & 0xC0) != 0x80) {
+      return false;
+    }
+    cp = ((uint32_t)(s[0] & 0x1F) << 6) | (uint32_t)(s[1] & 0x3F);
+    if (cp < 0x80) {
+      return false;
+    }
+    n = 2;
+  } else if ((s[0] & 0xF0) == 0xE0) {
+    if (s[1] == 0 || s[2] == 0 || (s[1] & 0xC0) != 0x80 ||
+        (s[2] & 0xC0) != 0x80) {
+      return false;
+    }
+    cp = ((uint32_t)(s[0] & 0x0F) << 12) | ((uint32_t)(s[1] & 0x3F) << 6) |
+         (uint32_t)(s[2] & 0x3F);
+    if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
+      return false;
+    }
+    n = 3;
+  } else if ((s[0] & 0xF8) == 0xF0) {
+    if (s[1] == 0 || s[2] == 0 || s[3] == 0 || (s[1] & 0xC0) != 0x80 ||
+        (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
+      return false;
+    }
+    cp = ((uint32_t)(s[0] & 0x07) << 18) | ((uint32_t)(s[1] & 0x3F) << 12) |
+         ((uint32_t)(s[2] & 0x3F) << 6) | (uint32_t)(s[3] & 0x3F);
+    if (cp < 0x10000 || cp > 0x10FFFF) {
+      return false;
+    }
+    n = 4;
   } else {
     return false;
   }
 
-  for (size_t i = 1; i < length; i++) {
-    if ((p[i] & 0xC0) != 0x80) {
-      return false;
-    }
-    value = (value << 6) | (p[i] & 0x3F);
-  }
-
-  if (value < minimum || value > 0x10FFFF ||
-      (value >= 0xD800 && value <= 0xDFFF)) {
-    return false;
-  }
-
-  *cursor += length;
-  *codepoint = value;
-  return true;
-}
-
-static bool bplist_utf16_length(const char *value, size_t *units,
-                                bool *ascii_only) {
-  const uint8_t *cursor = (const uint8_t *)value;
-  *units = 0;
-  *ascii_only = true;
-
-  while (*cursor) {
-    uint32_t codepoint;
-    if (!utf8_decode_next(&cursor, &codepoint)) {
-      return false;
-    }
-    if (codepoint > 0x7F) {
-      *ascii_only = false;
-    }
-    *units += codepoint > 0xFFFF ? 2 : 1;
-  }
+  *cursor += n;
+  *codepoint = cp;
   return true;
 }
 
 static bool bplist_write_utf8_string(uint8_t *out, size_t capacity, size_t *pos,
                                      const char *value) {
-  size_t units;
-  bool ascii_only;
-  if (!bplist_utf16_length(value, &units, &ascii_only)) {
-    return false;
+  bool ascii_only = true;
+  for (const uint8_t *p = (const uint8_t *)value; *p; p++) {
+    if (*p & 0x80) {
+      ascii_only = false;
+      break;
+    }
   }
   if (ascii_only) {
     return bplist_write_ascii_string(out, capacity, pos, value);
   }
-  if (units > SIZE_MAX / 2 ||
-      !bplist_write_length(out, capacity, pos, 0x60, units) ||
-      !bplist_has_room(*pos, units * 2, capacity)) {
+
+  size_t utf16_units = 0;
+  const char *p = value;
+  while (*p) {
+    uint32_t cp;
+    if (!bplist_utf8_next(&p, &cp)) {
+      return false;
+    }
+    utf16_units += (cp <= 0xFFFF) ? 1 : 2;
+  }
+
+  if (!bplist_write_length(out, capacity, pos, 0x60, utf16_units) ||
+      !bplist_has_room(*pos, utf16_units * 2, capacity)) {
     return false;
   }
 
-  const uint8_t *cursor = (const uint8_t *)value;
-  while (*cursor) {
-    uint32_t codepoint;
-    if (!utf8_decode_next(&cursor, &codepoint)) {
+  p = value;
+  while (*p) {
+    uint32_t cp;
+    if (!bplist_utf8_next(&p, &cp)) {
       return false;
     }
-    if (codepoint <= 0xFFFF) {
-      out[(*pos)++] = (uint8_t)(codepoint >> 8);
-      out[(*pos)++] = (uint8_t)codepoint;
+
+    if (cp <= 0xFFFF) {
+      out[(*pos)++] = (uint8_t)(cp >> 8);
+      out[(*pos)++] = (uint8_t)cp;
     } else {
-      codepoint -= 0x10000;
-      uint16_t high = (uint16_t)(0xD800 | (codepoint >> 10));
-      uint16_t low = (uint16_t)(0xDC00 | (codepoint & 0x3FF));
+      cp -= 0x10000;
+      uint16_t high = (uint16_t)(0xD800 + (cp >> 10));
+      uint16_t low = (uint16_t)(0xDC00 + (cp & 0x3FF));
       out[(*pos)++] = (uint8_t)(high >> 8);
       out[(*pos)++] = (uint8_t)high;
       out[(*pos)++] = (uint8_t)(low >> 8);
@@ -246,7 +254,7 @@ size_t bplist_build_initial_setup(uint8_t *out, size_t capacity,
   }
 
   size_t pos = 0;
-  memcpy(out + pos, "bplist00", 8);
+  memcpy(out + pos, BPLIST_MAGIC, sizeof(BPLIST_MAGIC));
   pos += 8;
 
   size_t offsets[10];
@@ -318,7 +326,7 @@ size_t bplist_build_stream_setup(uint8_t *out, size_t capacity,
   }
 
   size_t pos = 0;
-  memcpy(out + pos, "bplist00", 8);
+  memcpy(out + pos, BPLIST_MAGIC, sizeof(BPLIST_MAGIC));
   pos += 8;
 
   size_t offsets[16];
@@ -444,7 +452,7 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
   }
 
   size_t pos = 0;
-  memcpy(out + pos, "bplist00", 8);
+  memcpy(out + pos, BPLIST_MAGIC, sizeof(BPLIST_MAGIC));
   pos += 8;
 
   size_t offsets[10];
@@ -568,7 +576,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
   if (!bplist_has_room(pos, 8, capacity)) {
     return 0;
   }
-  memcpy(out + pos, "bplist00", 8);
+  memcpy(out + pos, BPLIST_MAGIC, sizeof(BPLIST_MAGIC));
   pos += 8;
 
   ADD_OFFSET(); // 0: "deviceid"
@@ -592,7 +600,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 5: model
-  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory1,1")) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory5,1")) {
     return 0;
   }
   ADD_OFFSET(); // 6: "protovers"

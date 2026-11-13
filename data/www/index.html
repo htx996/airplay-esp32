@@ -1,2628 +1,551 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirPlay 配置中心</title>
-<style>
-:root{
-  color-scheme:dark;
-  --bg:#090f1a;
-  --panel:#131e31;
-  --panel-strong:#192740;
-  --panel-soft:#0f192a;
-  --line:#2e405a;
-  --line-strong:#4d9fd4;
-  --text:#f4f8ff;
-  --muted:#a5b5da;
-  --accent:#32c5ff;
-  --accent-2:#ff62b0;
-  --accent-3:#97ffb5;
-  --brightness-accent:#32c5ff;
-  --brightness-track-end:#9dd0ff;
-  --brightness-track-outline:rgba(157,208,255,0.58);
-  --danger:#ff6d87;
-  --warn:#ffca74;
-  --system-blue:#0a84ff;
-  --input-bg:#0b1422;
-  --ok-bg:#173d31;
-  --err-bg:#47202b;
-  --info-bg:#18345f;
-  --section-radius:14px;
-}
-
-@media (prefers-color-scheme: light){
-  :root{
-    color-scheme:light;
-    --bg:#e8edf4;
-    --panel:#ffffff;
-    --panel-strong:#f5f8fc;
-    --panel-soft:#edf2f7;
-    --line:#cbd6e3;
-    --line-strong:#3d8fc9;
-    --text:#14213d;
-    --muted:#526786;
-    --accent:#087ff0;
-    --accent-2:#e93d92;
-    --accent-3:#0ba66f;
-    --brightness-accent:#087ff0;
-    --brightness-track-end:#9dd0ff;
-    --brightness-track-outline:rgba(0,92,190,0.42);
-    --danger:#d33b59;
-    --warn:#d4831d;
-    --system-blue:#007aff;
-    --input-bg:#ffffff;
-    --ok-bg:#dff4e9;
-    --err-bg:#f9e4e8;
-    --info-bg:#e1effc;
-  }
-}
-
-*{box-sizing:border-box}
-html,body{margin:0;min-height:100%}
-body{
-  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","SF Pro Display","Segoe UI","Helvetica Neue",sans-serif;
-  color:var(--text);
-  background:var(--bg);
-  overflow-x:hidden;
-}
-
-.shell{
-  position:relative;
-  max-width:1260px;
-  margin:0 auto;
-  padding:28px 16px 48px;
-}
-
-.hero{
-  position:relative;
-  padding:24px 0;
-  margin-bottom:0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-  overflow:hidden;
-}
-
-.hero-grid{
-  position:relative;
-  display:flex;
-  justify-content:center;
-  align-items:center;
-  min-height:94px;
-  text-align:center;
-}
-
-.eyeline{
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
-  padding:7px 12px;
-  border-radius:999px;
-  border:1px solid var(--line);
-  background:rgba(122,246,255,0.08);
-  color:var(--accent);
-  font-size:12px;
-  letter-spacing:.16em;
-  text-transform:uppercase;
-}
-
-.hero h1{
-  margin:0;
-  font-size:clamp(2rem,4vw,3.4rem);
-  line-height:.95;
-  letter-spacing:-.04em;
-}
-
-.hero p{
-  margin:0;
-  max-width:760px;
-  color:var(--muted);
-  font-size:15px;
-  line-height:1.75;
-}
-
-.hero-meta{
-  display:flex;
-  flex-wrap:wrap;
-  gap:12px;
-  margin-top:20px;
-}
-
-.meta-chip{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  padding:10px 14px;
-  min-width:170px;
-  border-radius:8px;
-  border:1px solid var(--line);
-  background:var(--panel-soft);
-}
-
-.meta-chip strong{
-  display:block;
-  font-size:12px;
-  font-weight:600;
-  letter-spacing:.12em;
-  text-transform:uppercase;
-  color:var(--muted);
-}
-
-.meta-chip span{
-  display:block;
-  margin-top:4px;
-  font-size:15px;
-}
-
-.status-note{
-  margin-top:18px;
-  padding-top:18px;
-  color:var(--muted);
-  font-size:13px;
-  line-height:1.65;
-}
-
-.top-grid{
-  display:grid;
-  grid-template-columns:minmax(0,1.22fr) minmax(320px,.9fr);
-  gap:20px;
-  margin-top:20px;
-  margin-bottom:0;
-  align-items:stretch;
-}
-
-.layout{
-  display:block;
-  margin-top:20px;
-}
-
-.layout .card + .card{
-  margin-top:20px;
-}
-
-.card{
-  position:relative;
-  padding:26px;
-  border:1px solid var(--line);
-  border-radius:var(--section-radius);
-  background:transparent;
-  overflow:hidden;
-}
-
-.card-wide{grid-column:1/-1}
-
-.card-head{
-  display:flex;
-  justify-content:space-between;
-  gap:12px;
-  align-items:flex-start;
-  margin-bottom:18px;
-}
-
-.card-head h2{
-  margin:0;
-  font-size:1.05rem;
-  letter-spacing:.02em;
-}
-
-.card-head p,
-.card-note{
-  margin:8px 0 0;
-  color:var(--muted);
-  font-size:13px;
-  line-height:1.7;
-}
-
-.stack{display:grid;gap:12px}
-.field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
-.gpio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
-.group-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-
-.top-card{
-  min-height:100%;
-}
-
-.top-card .card-head{
-  margin-bottom:14px;
-}
-
-.top-card .card-head p{
-  max-width:34rem;
-}
-
-.wifi-card{
-  display:grid;
-  align-content:start;
-}
-
-.device-card{
-  display:grid;
-  align-content:start;
-}
-
-.device-card .stack{
-  gap:14px;
-}
-
-.device-name-row{
-  display:grid;
-  grid-template-columns:minmax(0,1fr) 76px;
-  gap:10px;
-  align-items:stretch;
-  padding-right:13px;
-}
-
-.device-name-row input{
-  min-width:0;
-}
-
-.device-name-row .btn{
-  width:auto;
-  min-width:76px;
-  padding:0 16px;
-  white-space:nowrap;
-}
-
-.runtime-control{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:14px;
-  margin-top:10px;
-  padding:14px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.runtime-copy strong{
-  display:block;
-  font-size:13px;
-}
-
-.runtime-copy span{
-  display:block;
-  margin-top:3px;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.45;
-}
-
-.channel-mode-select{
-  flex:0 0 150px;
-  min-height:42px;
-  border:1px solid var(--line);
-  border-radius:8px;
-  padding:0 36px 0 14px;
-  color:var(--text);
-  background:var(--input-bg);
-  font:inherit;
-  outline:none;
-}
-
-.switch{
-  position:relative;
-  flex:0 0 auto;
-  width:54px;
-  height:30px;
-  cursor:pointer;
-}
-
-.switch input{
-  position:absolute;
-  width:1px;
-  height:1px;
-  opacity:0;
-}
-
-.switch-track{
-  position:absolute;
-  inset:0;
-  border-radius:999px;
-  border:1px solid var(--line);
-  background:#34435a;
-  transition:background .2s ease,border-color .2s ease,box-shadow .2s ease;
-}
-
-.switch-track::after{
-  content:"";
-  position:absolute;
-  top:3px;
-  left:3px;
-  width:22px;
-  height:22px;
-  border-radius:50%;
-  background:var(--text);
-  transition:transform .2s ease,background .2s ease;
-}
-
-.switch input:checked + .switch-track{
-  border-color:var(--line-strong);
-  background:var(--system-blue);
-}
-
-.switch input:checked + .switch-track::after{
-  transform:translateX(24px);
-  background:#fff;
-}
-
-.switch input:focus-visible + .switch-track{
-  outline:2px solid var(--accent);
-  outline-offset:3px;
-}
-
-.brightness-control{
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  align-items:stretch;
-  justify-content:stretch;
-  gap:8px;
-}
-
-.brightness-row{
-  display:grid;
-  grid-template-columns:minmax(160px,1fr) 52px;
-  align-items:center;
-  gap:10px;
-  width:100%;
-  justify-self:stretch;
-}
-
-.brightness-slider{
-  --brightness-progress:50%;
-  -webkit-appearance:none;
-  appearance:none;
-  width:100%;
-  accent-color:var(--accent);
-  height:24px;
-  background:transparent;
-  cursor:pointer;
-  transform-origin:center;
-}
-
-.brightness-value{
-  min-width:42px;
-  color:var(--brightness-accent);
-  font-size:13px;
-  font-weight:700;
-  text-align:right;
-  transition:color .2s ease;
-}
-
-.device-hints{
-  margin-top:16px;
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:12px;
-}
-
-.mini-note{
-  padding:14px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.mini-note strong{
-  display:block;
-  margin-bottom:4px;
-  font-size:12px;
-  letter-spacing:.08em;
-  color:var(--accent);
-}
-
-.mini-note span{
-  display:block;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.6;
-}
-
-.group{
-  padding:18px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.group h3{
-  margin:0 0 6px;
-  font-size:13px;
-  letter-spacing:.12em;
-  text-transform:uppercase;
-  color:var(--accent);
-}
-
-.group p{
-  margin:0 0 12px;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.6;
-}
-
-.form-group{display:grid;gap:7px}
-.form-group label{
-  font-size:12px;
-  color:var(--muted);
-  letter-spacing:.08em;
-  text-transform:none;
-}
-
-.hint{
-  font-size:11px;
-  color:var(--muted);
-  opacity:.88;
-}
-
-input[type=text],
-input[type=password]{
-  width:100%;
-  padding:13px 14px;
-  border-radius:8px;
-  border:1px solid rgba(122,246,255,0.16);
-  background:var(--input-bg);
-  color:var(--text);
-  font-size:14px;
-  transition:border-color .2s ease,box-shadow .2s ease,transform .2s ease;
-}
-
-input::placeholder{color:rgba(151,168,212,0.72)}
-
-input:focus{
-  outline:none;
-  border-color:var(--line-strong);
-  box-shadow:0 0 0 2px rgba(122,246,255,0.18);
-}
-
-.btn,
-a.btn{
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  gap:8px;
-  min-height:46px;
-  padding:0 18px;
-  border:none;
-  border-radius:8px;
-  text-decoration:none;
-  font-size:14px;
-  font-weight:600;
-  cursor:pointer;
-  transition:transform .18s ease,box-shadow .18s ease,background .18s ease,border-color .18s ease;
-}
-
-.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
-
-.btn-primary{
-  color:#04101f;
-  background:linear-gradient(135deg, var(--accent), #9dd0ff);
-}
-
-.btn-secondary{
-  color:var(--text);
-  border:1px solid var(--line);
-  background:var(--panel-soft);
-}
-
-.btn-danger{
-  color:#fff;
-  background:linear-gradient(135deg, var(--danger), #ff8ca1);
-}
-
-.btn-row{display:flex;flex-wrap:wrap;gap:10px}
-.btn-block{width:100%}
-
-.msg{
-  margin-top:12px;
-  padding:12px 14px;
-  border-radius:8px;
-  font-size:13px;
-  line-height:1.55;
-  border:1px solid transparent;
-}
-.msg.ok{background:var(--ok-bg);border-color:rgba(151,255,181,0.18)}
-.msg.err{background:var(--err-bg);border-color:rgba(255,109,135,0.2)}
-.msg.info{background:var(--info-bg);border-color:rgba(122,246,255,0.18)}
-
-.wifi-list{
-  display:grid;
-  gap:8px;
-  max-height:240px;
-  overflow-y:auto;
-  padding-right:4px;
-}
-
-.wifi-item{
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:12px;
-  padding:12px 14px;
-  border-radius:8px;
-  border:1px solid transparent;
-  background:var(--panel-soft);
-  cursor:pointer;
-  transition:transform .18s ease,background .18s ease,border-color .18s ease;
-}
-
-.wifi-item.sel{
-  border-color:rgba(255,91,189,0.34);
-  background:rgba(255,91,189,0.12);
-}
-
-.wifi-meta{display:grid;gap:4px}
-.wifi-item .ssid{font-weight:600}
-.wifi-item .details{font-size:12px;color:var(--muted)}
-.wifi-item .rssi{font-size:13px;color:var(--accent)}
-
-.info-grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-  gap:12px;
-}
-
-.info-item{
-  padding:14px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.info-item label{
-  display:block;
-  margin-bottom:6px;
-  font-size:11px;
-  color:var(--muted);
-  letter-spacing:.12em;
-  text-transform:none;
-}
-
-.info-item span{
-  display:block;
-  font-size:14px;
-  word-break:break-word;
-}
-
-.file-row{
-  display:flex;
-  flex-wrap:wrap;
-  gap:10px;
-  align-items:center;
-}
-
-.picker-box{
-  width:100%;
-  padding:6px;
-  display:flex;
-  align-items:stretch;
-  gap:0;
-  border-radius:8px;
-  border:1px solid var(--line);
-  background:var(--input-bg);
-  color:var(--text);
-  cursor:pointer;
-  text-align:left;
-  transition:border-color .18s ease, transform .18s ease, background .18s ease;
-}
-
-.picker-box:focus-visible{
-  outline:2px solid rgba(122,246,255,0.55);
-  outline-offset:2px;
-}
-
-.picker-box:disabled{
-  opacity:.6;
-  cursor:not-allowed;
-  transform:none;
-}
-
-.picker-box-cta{
-  flex:0 0 auto;
-  padding:15px 24px;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  border-radius:6px;
-  background:var(--panel-soft);
-  border-right:1px solid var(--line);
-  font-size:14px;
-  font-weight:700;
-  white-space:nowrap;
-}
-
-.picker-box-value{
-  flex:1;
-  min-width:0;
-  padding:0 18px;
-  display:flex;
-  align-items:center;
-  color:var(--text);
-  font-size:14px;
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-
-.selected-file{
-  margin-top:16px;
-  padding:16px 0;
-  display:flex;
-  align-items:center;
-  gap:14px;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.selected-file[hidden]{display:none}
-
-.selected-file-icon{
-  flex:0 0 auto;
-  width:42px;
-  height:42px;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  border-radius:6px;
-  background:var(--panel-strong);
-  color:#ff8fd5;
-  font-size:12px;
-  font-weight:700;
-  letter-spacing:.08em;
-}
-
-.selected-file-copy{
-  min-width:0;
-  flex:1;
-}
-
-.selected-file-copy strong{
-  display:block;
-  font-size:15px;
-  line-height:1.35;
-  word-break:break-all;
-}
-
-.selected-file-copy span{
-  display:block;
-  margin-top:4px;
-  color:var(--muted);
-  font-size:12px;
-}
-
-.selected-file-remove{
-  flex:0 0 auto;
-  border:none;
-  background:none;
-  color:var(--text);
-  font-size:26px;
-  line-height:1;
-  cursor:pointer;
-  padding:4px 6px;
-}
-
-.selected-file-remove:disabled{
-  opacity:.45;
-  cursor:not-allowed;
-}
-
-.file-meta{
-  margin-top:10px;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.6;
-}
-
-.progress-card{
-  margin-top:14px;
-  padding:14px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.progress-card[hidden]{display:none}
-
-.progress-head{
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  gap:12px;
-  margin-bottom:10px;
-}
-
-.progress-label{
-  font-size:13px;
-  font-weight:600;
-}
-
-.progress-value{
-  font-size:13px;
-  color:var(--accent);
-  font-variant-numeric:tabular-nums;
-}
-
-.progress-track{
-  position:relative;
-  height:10px;
-  border-radius:999px;
-  overflow:hidden;
-  background:var(--input-bg);
-  border:1px solid var(--line);
-}
-
-.progress-fill{
-  width:0%;
-  height:100%;
-  border-radius:inherit;
-  background:var(--system-blue);
-  transition:width .18s ease;
-}
-
-.progress-note{
-  margin-top:10px;
-  font-size:12px;
-  color:var(--muted);
-  line-height:1.6;
-}
-
-.ota-grid{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:14px;
-  margin-top:14px;
-}
-
-.ota-pane{
-  padding:18px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.ota-pane-head{
-  display:flex;
-  align-items:center;
-  gap:12px;
-  margin-bottom:14px;
-}
-
-.ota-badge{
-  flex:0 0 auto;
-  min-width:56px;
-  height:56px;
-  padding:0 12px;
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  border-radius:6px;
-  background:var(--panel-strong);
-  border:1px solid rgba(255,113,203,0.18);
-  color:#ff8fd5;
-  font-size:13px;
-  font-weight:700;
-  letter-spacing:.08em;
-}
-
-.ota-pane-copy{
-  min-width:0;
-}
-
-.ota-pane-copy strong{
-  display:block;
-  font-size:16px;
-}
-
-.ota-pane > .btn-row{
-  display:grid;
-  grid-template-columns:minmax(0,3fr) minmax(108px,1fr);
-  gap:10px;
-  margin-top:12px !important;
-}
-
-.ota-pane > .btn-row .btn,
-.ota-pane > .btn-row .btn-block{
-  width:100%;
-}
-
-.ota-pane-copy span{
-  display:block;
-  margin-top:6px;
-  color:var(--muted);
-  font-size:13px;
-  line-height:1.6;
-}
-
-.ota-both-action{
-  margin-top:18px;
-}
-
-.ota-both-action[hidden]{display:none}
-
-.ota-both-buttons{
-  display:flex;
-  flex-direction:column;
-  gap:10px;
-}
-
-.ota-both-action .btn{
-  min-height:52px;
-}
-
-.ota-both-cancel-wrap{
-  display:flex;
-  justify-content:center;
-}
-
-.ota-both-cancel-wrap .btn{
-  width:auto;
-  min-width:240px;
-  padding:0 24px;
-}
-
-.utility-links{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
-  gap:12px;
-}
-
-.utility-tile{
-  display:flex;
-  flex-direction:column;
-  gap:10px;
-  padding:16px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.utility-tile strong{
-  font-size:14px;
-}
-
-.utility-tile span{
-  color:var(--muted);
-  font-size:13px;
-  line-height:1.65;
-}
-
-.diagnostic-controls{
-  display:flex;
-  flex-direction:column;
-  gap:14px;
-}
-
-.diagnostic-toggle-row{
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:16px;
-  padding:14px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.eq-panel{overflow:hidden}
-
-.eq-toolbar{
-  display:flex;
-  flex-wrap:wrap;
-  gap:10px;
-  align-items:center;
-  justify-content:space-between;
-  margin-bottom:14px;
-}
-
-.eq-mode-chip{
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
-  padding:8px 12px;
-  border-radius:999px;
-  border:1px solid var(--line);
-  color:var(--accent);
-  background:var(--panel-strong);
-  font-size:12px;
-  font-weight:700;
-}
-
-.eq-preset-row{
-  display:flex;
-  flex-wrap:wrap;
-  gap:10px;
-  align-items:center;
-}
-
-.eq-preset-row select{
-  min-height:42px;
-  border:1px solid var(--line);
-  border-radius:8px;
-  padding:0 14px;
-  color:var(--text);
-  background:var(--input-bg);
-  font:inherit;
-  outline:none;
-}
-
-.eq-editor{
-  display:grid;
-  grid-template-columns:auto minmax(0,1fr);
-  gap:10px;
-  align-items:stretch;
-  padding:18px 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-}
-
-.eq-scale{
-  display:flex;
-  flex-direction:column;
-  justify-content:space-between;
-  padding:28px 0 26px;
-  color:var(--muted);
-  font-size:11px;
-  text-align:right;
-}
-
-.eq-sliders{
-  display:grid;
-  grid-template-columns:repeat(15,minmax(34px,1fr));
-  gap:8px;
-  min-height:290px;
-  align-items:end;
-}
-
-.eq-band{
-  position:relative;
-  z-index:1;
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  gap:8px;
-  min-width:0;
-}
-
-.eq-band-value{
-  min-height:18px;
-  color:var(--accent-2);
-  font-size:11px;
-  font-weight:800;
-  white-space:nowrap;
-  transition:color .2s ease;
-}
-
-.eq-band input[type=range]{
-  -webkit-appearance:none;
-  appearance:none;
-  writing-mode:vertical-lr;
-  direction:rtl;
-  width:34px;
-  height:210px;
-  background:transparent;
-  cursor:pointer;
-  transform:scale(1);
-  transform-origin:center;
-  transition:transform .2s ease;
-}
-
-.eq-band input[type=range]::-webkit-slider-runnable-track{
-  width:6px;
-  border-radius:999px;
-  background:linear-gradient(to top,var(--accent),var(--accent-2));
-}
-
-.eq-band input[type=range]::-webkit-slider-thumb{
-  -webkit-appearance:none;
-  width:18px;
-  height:18px;
-  margin-left:-6px;
-  border-radius:50%;
-  border:2px solid rgba(255,255,255,0.82);
-  background:var(--accent-2);
-  transform:scale(1);
-  transform-origin:center;
-  transition:transform .2s ease,background .2s ease;
-}
-
-.eq-band input[type=range]::-moz-range-track{
-  width:6px;
-  border-radius:999px;
-  background:linear-gradient(to top,var(--accent),var(--accent-2));
-}
-
-.eq-band input[type=range]::-moz-range-thumb{
-  width:18px;
-  height:18px;
-  border:2px solid rgba(255,255,255,0.82);
-  border-radius:50%;
-  background:var(--accent-2);
-  transform:scale(1);
-  transform-origin:center;
-  transition:transform .2s ease,background .2s ease;
-}
-
-.brightness-slider::-webkit-slider-thumb{
-  -webkit-appearance:none;
-  width:18px;
-  height:18px;
-  margin-top:-6px;
-  border-radius:50%;
-  border:2px solid rgba(255,255,255,0.82);
-  background:var(--brightness-accent);
-  transform:scale(1);
-  transform-origin:center;
-  transition:transform .2s ease,background .2s ease;
-}
-
-.brightness-slider::-moz-range-thumb{
-  width:18px;
-  height:18px;
-  border-radius:50%;
-  border:2px solid rgba(255,255,255,0.82);
-  background:var(--brightness-accent);
-  transform:scale(1);
-  transform-origin:center;
-  transition:transform .2s ease,background .2s ease;
-}
-
-.brightness-slider::-webkit-slider-runnable-track{
-  -webkit-appearance:none;
-  box-sizing:border-box;
-  height:6px;
-  border-radius:999px;
-  border:1px solid var(--brightness-track-outline);
-  background:linear-gradient(
-    90deg,
-    var(--brightness-accent) 0,
-    var(--brightness-track-end) var(--brightness-progress),
-    transparent var(--brightness-progress),
-    transparent 100%
-  );
-}
-
-.brightness-slider::-moz-range-track{
-  box-sizing:border-box;
-  height:6px;
-  border:1px solid var(--brightness-track-outline);
-  border-radius:999px;
-  background:linear-gradient(
-    90deg,
-    var(--brightness-accent) 0,
-    var(--brightness-track-end) var(--brightness-progress),
-    transparent var(--brightness-progress),
-    transparent 100%
-  );
-}
-
-.eq-band-freq{
-  color:var(--muted);
-  font-size:10px;
-  white-space:nowrap;
-}
-
-.footnote{
-  margin-top:18px;
-  color:var(--muted);
-  font-size:12px;
-  line-height:1.7;
-}
-
-/* Keep controls accessible without animated translucent layers or glow. */
-:where(button,a,input,select):focus-visible{
-  outline:3px solid var(--system-blue);
-  outline-offset:3px;
-}
-
-input[type=range]:focus{
-  outline:none;
-  border-color:transparent;
-  box-shadow:none;
-}
-
-input[type=range]:focus-visible{
-  outline:2px solid var(--system-blue);
-  outline-offset:2px;
-}
-
-.btn:not(:disabled):active,
-a.btn:active,
-.picker-box:not(:disabled):active,
-.selected-file-remove:not(:disabled):active,
-.wifi-item:active{
-  transform:scale(.985);
-  transition-duration:.08s;
-}
-
-.btn:disabled,
-.picker-box:disabled,
-.selected-file-remove:disabled,
-input:disabled,
-select:disabled{
-  box-shadow:none;
-  filter:saturate(.6);
-}
-
-@media (prefers-reduced-motion:reduce){
-  *,
-  *::before,
-  *::after{
-    scroll-behavior:auto !important;
-    animation-duration:.01ms !important;
-    animation-iteration-count:1 !important;
-    transition-duration:.01ms !important;
-  }
-}
-
-@media (max-width:960px){
-  .top-grid{grid-template-columns:1fr}
-  .device-hints{grid-template-columns:1fr}
-  .ota-grid{grid-template-columns:1fr}
-}
-
-@media (max-width:880px){
-  .hero-grid{min-height:unset}
-}
-
-@media (max-width:640px){
-  .shell{padding:16px 12px 32px}
-  .hero{padding:18px 0}
-  .top-grid{gap:14px;margin-top:14px}
-  .layout{margin-top:14px}
-  .layout .card + .card{margin-top:14px}
-  .card{padding:20px}
-  .hero h1{font-size:2rem}
-  .btn,.btn-block,a.btn{width:100%}
-  .btn-row{display:grid}
-  .meta-chip{min-width:unset}
-  .eq-toolbar{align-items:stretch}
-  .eq-preset-row,.eq-preset-row select{width:100%}
-  .eq-editor{padding:12px;overflow-x:auto}
-  .eq-sliders{min-width:720px}
-  .runtime-control{align-items:stretch;flex-direction:column}
-  .runtime-control .switch{align-self:flex-end}
-  .channel-mode-select{width:100%;flex-basis:auto}
-  .ota-pane > .btn-row{grid-template-columns:1fr}
-}
-</style>
-</head>
-<body>
-<div class="shell">
-  <section class="hero">
-    <div class="hero-grid">
-      <div>
-        <h1>AirPlay 配置中心</h1>
-      </div>
-    </div>
-  </section>
-
-  <section class="top-grid">
-    <article class="card top-card wifi-card">
-      <div class="card-head">
-        <div>
-          <h2>Wi‑Fi 配网</h2>
-        </div>
-      </div>
-      <div class="btn-row" style="margin-bottom:14px">
-        <button class="btn btn-secondary" id="wifi-scan-btn" onclick="scanWiFi()">扫描网络</button>
-      </div>
-      <div id="wifi-list" class="wifi-list"></div>
-      <div class="stack" style="margin-top:14px">
-        <div class="form-group">
-          <label for="wifi-ssid">Wi-Fi名称</label>
-          <input type="text" id="wifi-ssid" placeholder="SSID名称">
-        </div>
-        <div class="form-group">
-          <label for="wifi-pass">密码</label>
-          <input type="password" id="wifi-pass" placeholder="输入密码">
-        </div>
-      </div>
-      <div class="btn-row" style="margin-top:14px">
-        <button class="btn btn-primary btn-block" onclick="saveWiFi()">连接 Wi‑Fi</button>
-      </div>
-      <div id="wifi-msg"></div>
-    </article>
-
-    <article class="card top-card device-card">
-      <div class="card-head">
-        <div>
-          <h2>设备设置</h2>
-        </div>
-      </div>
-      <div class="stack">
-        <div class="form-group">
-          <label for="dev-name">AirPlay 设备名称</label>
-          <div class="device-name-row">
-            <input type="text" id="dev-name" placeholder="我的音箱">
-            <button class="btn btn-primary" onclick="saveName()">保存</button>
-          </div>
-        </div>
-      </div>
-      <div id="name-msg"></div>
-      <div class="runtime-control">
-        <div class="runtime-copy">
-          <strong>输出声道</strong>
-          <span>选择立体声、左声道、右声道或单声道输出。</span>
-        </div>
-        <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" disabled onchange="saveOutputChannel()">
-          <option value="0">立体声</option>
-          <option value="1">仅左声道</option>
-          <option value="2">仅右声道</option>
-          <option value="3">单声道（左+右）</option>
-        </select>
-      </div>
-      <div id="audio-channel-msg"></div>
-      <div class="runtime-control brightness-control">
-        <div class="runtime-copy">
-          <strong>LED 亮度</strong>
-          <span>调整状态灯、错误灯和 RGB 灯的整体亮度。</span>
-        </div>
-        <div class="brightness-row">
-          <input class="brightness-slider" type="range" id="led-brightness" min="0" max="255" value="128" aria-label="LED 亮度" oninput="queueLEDBrightnessSave(this.value, false)" onchange="queueLEDBrightnessSave(this.value, true)">
-          <span class="brightness-value" id="led-brightness-value">50%</span>
-        </div>
-      </div>
-      <div id="brightness-msg"></div>
-      <div class="runtime-control">
-        <div class="runtime-copy">
-          <strong>音频元数据</strong>
-          <span>开启后可接收歌曲名称、封面图片和播放进度；关闭后不处理这些信息。</span>
-        </div>
-        <label class="switch" for="airplay-metadata-enabled">
-          <input type="checkbox" id="airplay-metadata-enabled" aria-label="音频元数据" disabled onchange="applyAirPlayMetadataChange(this)">
-          <span class="switch-track"></span>
-        </label>
-      </div>
-      <div id="metadata-msg"></div>
-    </article>
-  </section>
-
-  <section class="layout">
-    <article class="card card-wide eq-panel">
-      <div class="card-head">
-        <div>
-          <h2>均衡器</h2>
-        </div>
-      </div>
-      <div class="eq-toolbar">
-        <span class="eq-mode-chip" id="eq-mode">软件 EQ</span>
-        <div class="eq-preset-row">
-          <select id="eq-preset" onchange="loadEQPreset(this.value)">
-            <option value="">选择预设</option>
-            <option value="bass_boost">低频增强</option>
-            <option value="treble_boost">高频增强</option>
-            <option value="v_shape">V 型</option>
-            <option value="vocal">人声</option>
-            <option value="loudness">响度</option>
-          </select>
-          <button class="btn btn-secondary" id="eq-flat-btn" onclick="resetEQFlat()">关闭均衡器</button>
-          <button class="btn btn-primary" id="eq-apply-btn" onclick="applyEQ()" disabled>应用均衡器</button>
-        </div>
-      </div>
-      <div class="eq-editor">
-        <div class="eq-scale"><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
-        <div class="eq-sliders" id="eq-sliders"></div>
-      </div>
-      <div id="eq-msg"></div>
-    </article>
-
-    <article class="card card-wide">
-      <div class="card-head">
-        <div>
-          <h2>GPIO 配置</h2>
-        </div>
-      </div>
-      <div class="group-grid">
-        <section class="group">
-          <h3>音频总线</h3>
-          <p>主 I2S 输出和可选 GPIO 供电引脚，适用于简易 DAC 小板。</p>
-          <div class="gpio-grid">
-            <div class="form-group"><label for="i2s_sck">I2S MCLK</label><input type="text" id="i2s_sck" placeholder="GPIO8"><div class="hint" data-default-for="i2s_sck"></div></div>
-            <div class="form-group"><label for="i2s_bck">I2S BCK</label><input type="text" id="i2s_bck" placeholder="GPIO26"><div class="hint" data-default-for="i2s_bck"></div></div>
-            <div class="form-group"><label for="i2s_ws">I2S WS</label><input type="text" id="i2s_ws" placeholder="GPIO25"><div class="hint" data-default-for="i2s_ws"></div></div>
-            <div class="form-group"><label for="i2s_do">I2S DOUT</label><input type="text" id="i2s_do" placeholder="GPIO22"><div class="hint" data-default-for="i2s_do"></div></div>
-            <div class="form-group"><label for="i2s_gnd">I2S GND</label><input type="text" id="i2s_gnd" placeholder="-1"><div class="hint" data-default-for="i2s_gnd"></div></div>
-            <div class="form-group"><label for="i2s_vcc">I2S VCC</label><input type="text" id="i2s_vcc" placeholder="-1"><div class="hint" data-default-for="i2s_vcc"></div></div>
-          </div>
-        </section>
-
-        <section class="group">
-          <h3>DAC 与功放控制</h3>
-          <p>适用于带外部 DAC 控制、静音线、耳机插孔检测或故障监测的板型。</p>
-          <div class="gpio-grid">
-            <div class="form-group"><label for="dac_i2c_sda">DAC I2C SDA</label><input type="text" id="dac_i2c_sda" placeholder="GPIO21"><div class="hint" data-default-for="dac_i2c_sda"></div></div>
-            <div class="form-group"><label for="dac_i2c_scl">DAC I2C SCL</label><input type="text" id="dac_i2c_scl" placeholder="GPIO22"><div class="hint" data-default-for="dac_i2c_scl"></div></div>
-            <div class="form-group"><label for="mute">静音 GPIO</label><input type="text" id="mute" placeholder="GPIO14"><div class="hint" data-default-for="mute"></div></div>
-            <div class="form-group"><label for="jack">插孔检测</label><input type="text" id="jack" placeholder="-1"><div class="hint" data-default-for="jack"></div></div>
-            <div class="form-group"><label for="spkfault">功放故障</label><input type="text" id="spkfault" placeholder="-1"><div class="hint" data-default-for="spkfault"></div></div>
-          </div>
-        </section>
-
-        <section class="group">
-          <h3>LED 与按键 IO</h3>
-          <p>配置面板指示灯和播放按键。未使用的引脚请保持为 <strong>`-1`</strong>。</p>
-          <div class="gpio-grid">
-            <div class="form-group"><label for="led_status">状态灯</label><input type="text" id="led_status" placeholder="-1"><div class="hint" data-default-for="led_status"></div></div>
-            <div class="form-group"><label for="led_error">错误灯</label><input type="text" id="led_error" placeholder="-1"><div class="hint" data-default-for="led_error"></div></div>
-            <div class="form-group"><label for="led_rgb">RGB 灯</label><input type="text" id="led_rgb" placeholder="-1"><div class="hint" data-default-for="led_rgb"></div></div>
-            <div class="form-group"><label for="btn_play_pause">播放 / 暂停</label><input type="text" id="btn_play_pause" placeholder="-1"><div class="hint" data-default-for="btn_play_pause"></div></div>
-            <div class="form-group"><label for="btn_volume_up">音量加</label><input type="text" id="btn_volume_up" placeholder="-1"><div class="hint" data-default-for="btn_volume_up"></div></div>
-            <div class="form-group"><label for="btn_volume_down">音量减</label><input type="text" id="btn_volume_down" placeholder="-1"><div class="hint" data-default-for="btn_volume_down"></div></div>
-            <div class="form-group"><label for="btn_next">下一曲</label><input type="text" id="btn_next" placeholder="-1"><div class="hint" data-default-for="btn_next"></div></div>
-            <div class="form-group"><label for="btn_prev">上一曲</label><input type="text" id="btn_prev" placeholder="-1"><div class="hint" data-default-for="btn_prev"></div></div>
-          </div>
-        </section>
-      </div>
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn btn-secondary" onclick="restoreGPIODefaults()">恢复默认值</button>
-        <button class="btn btn-primary" onclick="saveGPIOConfig()">保存 GPIO 映射</button>
-      </div>
-      <div id="gpio-msg"></div>
-      <div class="footnote">
-        运行时引脚覆盖不会改变显示屏 SPI / 以太网引脚矩阵；这类需求仍需使用对应板型的固件构建配置。
-      </div>
-    </article>
-
-    <article class="card card-wide">
-      <div class="card-head">
-        <div>
-          <h2>系统快照</h2>
-        </div>
-      </div>
-      <div class="info-grid">
-        <div class="info-item"><label>IP 地址</label><span id="info-ip">-</span></div>
-        <div class="info-item"><label>MAC 地址</label><span id="info-mac">-</span></div>
-        <div class="info-item"><label>设备名称</label><span id="info-name">-</span></div>
-        <div class="info-item"><label>可用内存</label><span id="info-heap">-</span></div>
-        <div class="info-item"><label>固件版本</label><span id="info-fw">-</span></div>
-        <div class="info-item"><label>Wi-Fi SSID</label><span id="info-ssid">-</span></div>
-        <div class="info-item"><label>Wi-Fi RSSI</label><span id="info-rssi">-</span></div>
-        <div class="info-item"><label>Wi-Fi 信道</label><span id="info-chan">-</span></div>
-        <div class="info-item"><label>Wi-Fi PHY</label><span id="info-phy">-</span></div>
-        <div class="info-item" style="grid-column:1/-1"><label>Wi-Fi BSSID</label><span id="info-bssid">-</span></div>
-      </div>
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn btn-danger" onclick="restart()">重启设备</button>
-        <button class="btn btn-secondary" onclick="enableAP()">开启 AP</button>
-        <button class="btn btn-secondary" onclick="resetWiFi()">重置 Wi‑Fi</button>
-      </div>
-      <div id="system-msg"></div>
-    </article>
-
-    <article class="card card-wide">
-      <div class="card-head">
-        <div>
-          <h2>OTA 升级</h2>
-        </div>
-      </div>
-      <div class="ota-grid">
-        <section class="ota-pane">
-          <div class="ota-pane-head">
-            <span class="ota-badge">APP</span>
-            <div class="ota-pane-copy">
-              <strong>Firmware</strong>
-            </div>
-          </div>
-          <input type="file" id="fw-file" accept=".bin" style="display:none">
-          <button type="button" class="picker-box" id="fw-picker-btn" onclick="document.getElementById('fw-file').click()">
-            <span class="picker-box-cta">选择文件</span>
-            <span class="picker-box-value" id="fw-picker-value"></span>
-          </button>
-          <div class="selected-file" id="ota-selected-file" hidden>
-            <span class="selected-file-icon">BIN</span>
-            <div class="selected-file-copy">
-              <strong id="ota-selected-name"></strong>
-              <span id="ota-selected-size"></span>
-            </div>
-            <button type="button" class="selected-file-remove" id="ota-selected-remove" onclick="clearOTASelection()" aria-label="取消已选固件">&times;</button>
-          </div>
-          <div class="progress-card" id="ota-progress-card" hidden>
-            <div class="progress-head">
-              <span class="progress-label" id="ota-progress-label">等待上传</span>
-              <span class="progress-value" id="ota-progress-value">0%</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" id="ota-progress-fill"></div>
-            </div>
-            <div class="progress-note" id="ota-progress-note">设备将在上传完成后自动重启。</div>
-          </div>
-          <div class="btn-row" style="margin-top:14px">
-            <button class="btn btn-primary btn-block" id="ota-btn" onclick="startOTA()" disabled>上传应用固件</button>
-            <button class="btn btn-danger" id="ota-cancel-btn" onclick="cancelOTAUpload()" disabled>取消上传</button>
-          </div>
-          <div id="ota-msg"></div>
-        </section>
-
-        <section class="ota-pane">
-          <div class="ota-pane-head">
-            <span class="ota-badge">WEB</span>
-            <div class="ota-pane-copy">
-              <strong>SPIFFS</strong>
-            </div>
-          </div>
-          <input type="file" id="storage-file" accept=".bin" style="display:none">
-          <button type="button" class="picker-box" id="storage-picker-btn" onclick="document.getElementById('storage-file').click()">
-            <span class="picker-box-cta">选择文件</span>
-            <span class="picker-box-value" id="storage-picker-value"></span>
-          </button>
-          <div class="selected-file" id="storage-selected-file" hidden>
-            <span class="selected-file-icon">FS</span>
-            <div class="selected-file-copy">
-              <strong id="storage-selected-name"></strong>
-              <span id="storage-selected-size"></span>
-            </div>
-            <button type="button" class="selected-file-remove" id="storage-selected-remove" onclick="clearStorageSelection()" aria-label="取消已选资源包">&times;</button>
-          </div>
-          <div class="progress-card" id="storage-progress-card" hidden>
-            <div class="progress-head">
-              <span class="progress-label" id="storage-progress-label">等待上传</span>
-              <span class="progress-value" id="storage-progress-value">0%</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" id="storage-progress-fill"></div>
-            </div>
-            <div class="progress-note" id="storage-progress-note">资源更新完成后设备将自动重启。</div>
-          </div>
-          <div class="btn-row" style="margin-top:14px">
-            <button class="btn btn-primary btn-block" id="storage-btn" onclick="startStorageUpdate()" disabled>上传网页资源</button>
-            <button class="btn btn-danger" id="storage-cancel-btn" onclick="cancelStorageUpload()" disabled>取消上传</button>
-          </div>
-          <div id="storage-msg"></div>
-        </section>
-      </div>
-      <div class="ota-both-action" id="ota-both-actions" hidden>
-        <div class="ota-both-buttons">
-          <button class="btn btn-primary btn-block" id="ota-both-btn" onclick="startBothUpdates()" disabled>同时升级两个固件</button>
-          <div class="ota-both-cancel-wrap">
-            <button class="btn btn-danger" id="ota-both-cancel-btn" onclick="cancelBothOTAAction()" disabled>取消已选两个固件</button>
-          </div>
-        </div>
-        <div id="ota-both-msg"></div>
-      </div>
-    </article>
-
-    <article class="card card-wide">
-      <div class="card-head">
-        <div>
-          <h2>系统诊断</h2>
-        </div>
-      </div>
-      <div class="diagnostic-controls">
-        <div class="diagnostic-toggle-row">
-          <strong>日志记录</strong>
-          <label class="switch" for="web-log-enabled">
-            <input type="checkbox" id="web-log-enabled" aria-label="日志记录" disabled onchange="applyWebLogChange(this)">
-            <span class="switch-track"></span>
-          </label>
-        </div>
-        <button class="btn btn-primary btn-block" id="log-viewer-btn" onclick="openLogViewer()" disabled>打开日志查看器</button>
-        <div id="web-log-msg"></div>
-      </div>
-    </article>
-  </section>
+<!DOCTYPE html><html><head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Speaker - AirPlay Receiver</title>
+<link rel='stylesheet' href='/app.css'>
+</head><body>
+<script src='/shell.js'></script>
+<main class='page'>
+<h1>Speaker</h1>
+<div class='cols'>
+<div class='card wide' id='setup-card' hidden><h2>Set up the network</h2>
+<p class='hint' style='margin:0 0 14px'>This speaker is not on a network yet. Join it to your Wi-Fi to play to it.</p>
+<a class='btn btn-primary' href='/network'>Set up Wi-Fi</a></div>
+<div class='card' id='playback'><h2>Playback</h2>
+<div class='form-group'><label for='dev-name'>Speaker name</label>
+<div class='row'><input type='text' id='dev-name' maxlength='64' placeholder='My Speaker'>
+<button class='btn btn-primary' id='name-btn' onclick='saveName()'>Save</button></div>
+<p class='hint'>What AirPlay, Bluetooth and Sendspin show. It changes on the network after a restart.</p></div>
+<div class='form-group'><label for='airplay-mode'>AirPlay</label>
+<div class='row'><select id='airplay-mode' onchange='saveAirplayMode()'>
+<option value='0'>Multi-room (v2)</option>
+<option value='1'>Legacy (v1)</option>
+</select></div>
+<p class='hint'>Some software only works with AirPlay v1. Apple devices still work in that mode, but without v2 features such as multi-speaker sync. The volume and track buttons on the speaker need v1. Takes effect after a restart.</p></div>
+<div class='control-row'>
+<div><strong>音频元数据</strong><p class='hint'>接收歌曲名称、封面和播放进度；设置会永久保存。</p></div>
+<label class='switch'><input type='checkbox' id='airplay-metadata-enabled' aria-label='音频元数据' disabled onchange='applyAirPlayMetadataChange(this)'><span></span></label>
 </div>
-
+<div id='metadata-msg' class='msg'></div>
+<div id='sendspin-box' hidden>
+<div class='form-group'><label for='sendspin-enable'>Sendspin</label>
+<div class='row'><select id='sendspin-enable' onchange='saveSendspin()'>
+<option value='0'>Disabled</option>
+<option value='1'>Enabled</option>
+</select></div>
+<p class='hint'>Experimental. Lets a Sendspin server such as Music Assistant play to this speaker. Takes effect after a restart.</p>
+<p class='hint'>AirPlay and Bluetooth take priority: starting a session there pauses the Sendspin server's queue and takes the output, and ending it hands the output back and resumes.</p></div>
+<div id='pair-box' hidden>
+<div class='kv'>
+<div><label>Pairing PIN</label><span id='ss-pin'>-</span></div>
+<div><label>Paired servers</label><span id='ss-paired'>-</span></div>
+</div>
+<div class='actions'>
+<button class='btn btn-secondary' onclick='unpair()'>Forget paired servers</button>
+<button class='btn btn-secondary' onclick='resetIdentity()'>New identity</button>
+</div>
+<div id='ss-msg' class='msg'></div></div>
+</div>
+</div>
+<div class='card' id='audio'><h2>Audio</h2>
+<div class='form-group' id='chan-group'><label for='chan-mode' id='chan-label'>Output channel</label>
+<div class='row'><select id='chan-mode' onchange='saveChannel()'>
+<option value='0'>Stereo</option>
+<option value='1'>Left only</option>
+<option value='2'>Right only</option>
+<option value='3'>Mono (L+R)</option>
+</select></div>
+<p class='hint' id='chan-hint'>Which channel this speaker plays. Two speakers can make a stereo pair, one playing left and one right.</p></div>
+<p class='hint' id='chan-fixed' hidden>The amplifier wiring fixes which channel each output plays; the Equaliser routes them.</p>
+<div class='form-group' id='amp-box' hidden>
+<div class='form-group' id='pbtl-group' hidden><label for='pbtl-mode' id='pbtl-label'>Amplifier wiring</label>
+<div class='row'><select id='pbtl-mode' onchange='saveWiring("pbtl")'>
+<option value='0'>Stereo (BTL)</option>
+<option value='1'>Bridged mono (PBTL)</option>
+</select></div>
+<p class='hint' id='pbtl-hint' hidden>Fixed by this board's configuration.</p></div>
+<div class='form-group' id='dual-group' hidden><label for='dual-mode'>Second amplifier wiring</label>
+<div class='row'><select id='dual-mode' onchange='saveWiring("dual")'>
+<option value='1'>Bridged mono (PBTL)</option>
+<option value='0'>Stereo (BTL)</option>
+</select></div></div>
+<p class='hint' id='wiring-hint'>Must match how the speakers are wired. A change asks before it is saved and takes effect after a restart; rewire with the power off.</p>
+</div>
+<div class='form-group' id='pd-group' hidden><label for='pd-volts'>USB-C supply</label>
+<div class='row'><select id='pd-volts' onchange='saveVolts()'></select></div>
+<p class='hint'>Lower it if the speaker cannot take the power: about 3, 9, 15, 22 or 39&nbsp;W into 4&nbsp;&Omega; at 5 to 20&nbsp;V.</p></div>
+<div class='form-group' id='gain-group' hidden><label for='gain-db'>Digital gain</label>
+<div class='row'><select id='gain-db' onchange='saveGain()'></select></div>
+<p class='hint' id='gain-hint'></p></div>
+<div class='form-group' id='again-group' hidden><label for='again-db'>Analog gain</label>
+<div class='row'><select id='again-db' onchange='saveAnalog()'></select></div>
+<p class='hint' id='again-hint'></p></div>
+<div class='actions' id='eq-links'></div>
+</div>
+<div class='card'><h2>固件与网页资源</h2>
+<div class='kv' style='margin-bottom:14px'>
+<div class='full'><label>当前版本</label><span id='i-fw'>-</span></div>
+</div>
+<div class='file-row'><input type='file' id='fw-file' accept='.bin' hidden>
+<button class='btn btn-secondary' onclick='$("fw-file").click()'>选择应用固件</button>
+<span class='file-name' id='fw-name'>未选择 firmware.bin</span></div>
+<div class='actions'><button class='btn btn-primary' id='ota-btn' onclick='startOTA()' disabled>安装应用并重启</button></div>
+<div class='progress' id='ota-bar' hidden><div></div></div>
+<div id='ota-msg' class='msg'></div>
+<div class='form-group ota-storage'>
+<div class='file-row'><input type='file' id='storage-file' accept='.bin' hidden>
+<button class='btn btn-secondary' onclick='$("storage-file").click()'>选择网页资源</button>
+<span class='file-name' id='storage-name'>未选择 spiffs.bin</span></div>
+<div class='actions'>
+<button class='btn btn-secondary' id='storage-btn' onclick='startStorageUpdate()' disabled>安装网页资源并重启</button>
+<button class='btn btn-primary' id='both-btn' onclick='startBothUpdates()' disabled>安装两项并重启一次</button>
+</div>
+<div class='progress' id='storage-bar' hidden><div></div></div>
+<div id='storage-msg' class='msg'></div>
+</div>
+<p class='hint'>应用固件使用 <code>firmware.bin</code>；网页界面使用同一次构建生成的 <code>spiffs.bin</code>。</p>
+</div>
+<div class='card'><h2>Device</h2>
+<div class='kv'>
+<div><label>Uptime</label><span id='i-up'>-</span></div>
+<div><label>Free memory</label><span id='i-heap'>-</span></div>
+<div><label>Last reset</label><span id='i-reset'>-</span></div>
+<div id='i-supply-row' hidden><label>Supply</label><span id='i-supply'>-</span></div>
+</div>
+<div class='actions'><button class='btn btn-danger' onclick='Shell.restart()'>Restart</button></div>
+</div>
+<div class='card'><h2>LED</h2>
+<div class='form-group'><label for='led'>Brightness</label>
+<div class='slider-row'><input type='range' id='led' min='0' max='255' value='128' oninput='queueLEDBrightnessSave(this.value, false)' onchange='queueLEDBrightnessSave(this.value, true)'><span id='led-pct'>50%</span></div></div>
+<div id='brightness-msg' class='msg'></div>
+</div>
+<div class='card wide' id='gpio-card'><h2>GPIO 配置</h2>
+<p class='hint gpio-intro'>修改音频总线、DAC、LED 与按键引脚。未使用的引脚填 <code>-1</code>；保存后设备会重启。</p>
+<div class='gpio-groups'>
+<section><h3>音频总线</h3><div class='gpio-grid' id='gpio-audio'></div></section>
+<section><h3>DAC 与功放</h3><div class='gpio-grid' id='gpio-dac'></div></section>
+<section><h3>LED 与按键</h3><div class='gpio-grid' id='gpio-controls'></div></section>
+</div>
+<div class='actions'><button class='btn btn-secondary' onclick='restoreGPIODefaults()'>恢复默认值</button><button class='btn btn-primary' onclick='saveGPIOConfig()'>保存 GPIO 映射</button></div>
+<div id='gpio-msg' class='msg'></div>
+</div>
+</div></main>
 <script>
-const eqBands = 15;
-const eqFreqs = [20,31.5,50,80,125,200,315,500,800,'1.25k','2k','3.15k','5k','8k','16k'];
-let eqGains = new Array(eqBands).fill(0);
-let eqDirty = false;
+var $=function(id){return document.getElementById(id);};
+function msg(id,txt,type){var e=$(id);e.className='msg '+type;e.textContent=txt;}
 
-const eqPresets = {
-  bass_boost: [8,6,5,4,2,0,0,0,0,0,0,0,0,0,0],
-  treble_boost: [0,0,0,0,0,0,0,0,0,1,3,4,6,7,7],
-  v_shape: [5,4,2,1,0,-1,-2,-3,-2,0,1,3,4,5,5],
-  vocal: [0,0,0,0,0,1,3,4,4,3,1,0,0,0,0],
-  loudness: [7,5,3,0,-1,-2,-3,-2,0,1,3,4,6,7,5]
+/* ---- audio ---- */
+var chanLocked=false,dualDevices=1;
+var wiring={pbtl:false,dual:true};
+var WARN={
+  pbtl:{1:'Bridge the primary amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
+        0:'Unbridge the primary amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'},
+  dual:{1:'Bridge the second amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
+        0:'Unbridge the second amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'}
 };
 
-const gpioFields = [
-  'i2s_sck','i2s_bck','i2s_ws','i2s_do','i2s_gnd','i2s_vcc',
-  'dac_i2c_sda','dac_i2c_scl','jack','spkfault','mute',
-  'led_status','led_error','led_rgb',
-  'btn_play_pause','btn_volume_up','btn_volume_down','btn_next','btn_prev'
-];
-
-let gpioDefaults = {};
-let otaRequest = null;
-let storageRequest = null;
-let combinedUploadActive = false;
-
-function msg(id, txt, type) {
-  var el = document.getElementById(id);
-  if (!el) return;
-  el.innerHTML = '<div class="msg ' + type + '">' + txt + '</div>';
-  setTimeout(function() { el.innerHTML = ''; }, 4500);
+/* With two amps the DAC configuration fixes the routing, so per-output
+   channel selection has no meaning. */
+function applyChan(){
+  var fixed=chanLocked||dualDevices>1;
+  $('chan-group').hidden=fixed;
+  $('chan-fixed').hidden=!fixed;
+}
+async function loadChannel(){
+  try{var d=await Shell.get('/api/audio/channel');
+    $('chan-mode').value=String(d.mode);chanLocked=!!d.locked;
+    /* When the DSP crosses the two outputs over into one speaker there is
+       no stereo to pass through, so the choice is which input feeds it. */
+    if(d.dsp){var o=$('chan-mode').options;
+      $('chan-label').textContent='Input channel';
+      o[0].text='Both (L+R)/2';o[3].text='Both (L+R)/2';
+      $('chan-hint').textContent='Which input channel feeds the speaker.';}}
+  catch(e){console.warn('Could not load the channel mode',e);}
+  applyChan();
+}
+async function saveChannel(){
+  var sel=$('chan-mode');
+  try{var d=await Shell.post('/api/audio/channel',{mode:Number(sel.value)});
+    if(!d.success)throw new Error(d.error);
+    /* The firmware may keep stereo whatever was asked for. */
+    if(typeof d.mode==='number')sel.value=String(d.mode);
+    chanLocked=!!d.locked;applyChan();
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);}
 }
 
-function formatEQGain(value) {
-  return (value > 0 ? '+' : '') + value;
+/* The supply and the two gains. The supply and the analog gain are the
+   board's to choose until set by hand; the analog gain matches the supply.
+   The digital gain caps full volume. */
+function showGain(g){
+  var h='',v;
+  for(v=0;v>=g.min_db;v-=0.5)
+    h+="<option value='"+v+"'>"+Shell.db(v)+'</option>';
+  $('gain-db').innerHTML=h;
+  $('gain-db').value=String(g.db);
+  $('gain-hint').textContent='The level full volume reaches. The EQ page'+
+    ' shows the room its boosts leave.';
+  $('gain-group').hidden=false;
+  showAnalog(g);
 }
-
-function markEQDirty(isDirty) {
-  eqDirty = isDirty;
-  var apply = document.getElementById('eq-apply-btn');
-  if (apply) apply.disabled = !eqDirty;
-}
-
-function buildEQSliders() {
-  var container = document.getElementById('eq-sliders');
-  if (!container) return;
-  container.innerHTML = '';
-
-  for (var i = 0; i < eqBands; i++) {
-    var band = document.createElement('div');
-    band.className = 'eq-band';
-
-    var value = document.createElement('div');
-    value.className = 'eq-band-value';
-    value.id = 'eq-value-' + i;
-    value.textContent = formatEQGain(eqGains[i]);
-
-    var slider = document.createElement('input');
-    slider.type = 'range';
-    slider.min = -15;
-    slider.max = 15;
-    slider.step = 1;
-    slider.value = eqGains[i];
-    slider.dataset.eqBand = i;
-    slider.addEventListener('input', function(event) {
-      var index = parseInt(event.target.dataset.eqBand, 10);
-      eqGains[index] = parseFloat(event.target.value);
-      document.getElementById('eq-value-' + index).textContent = formatEQGain(eqGains[index]);
-      document.getElementById('eq-preset').value = '';
-      markEQDirty(true);
-    });
-
-    var freq = document.createElement('div');
-    freq.className = 'eq-band-freq';
-    freq.textContent = eqFreqs[i];
-
-    band.appendChild(value);
-    band.appendChild(slider);
-    band.appendChild(freq);
-    container.appendChild(band);
+function showAnalog(g){
+  var rec={},h='',v,auto=g.analog_auto,known=g.clean_db!==undefined,hint;
+  (g.recommended||[]).forEach(function(r){rec[r.db]=r.volts;});
+  h+="<option value='auto'>Automatic"+(auto?' ('+Shell.db(g.analog_db)+')':'')+
+     '</option>';
+  for(v=0;v>=g.analog_min_db;v-=0.5)
+    h+="<option value='"+v+"'>"+Shell.db(v)+
+       (rec[v]?' (clean on '+rec[v]+' V)':'')+'</option>';
+  $('again-db').innerHTML=h;
+  $('again-db').value=auto?'auto':String(g.analog_db);
+  if(auto&&known){
+    hint='Automatic: matches the '+g.supply_mv/1000+' V supply.';
+    if(g.clean_db<g.analog_min_db)hint+=' That is below what the amplifier'+
+      ' can match, so loud passages clip.';
+  }else if(auto)hint='Automatic: the board cannot read its supply, so it'+
+    ' plays at its default.';
+  else{
+    hint='Set by hand. Automatic matches the supply.';
+    if(known&&g.db+g.analog_db>g.clean_db)hint+=' With the digital gain'+
+      ' above '+Shell.db(g.clean_db)+' in all, loud passages clip on '+
+      g.supply_mv/1000+' V.';
   }
+  $('again-hint').textContent=hint;
+  $('again-group').hidden=false;
 }
-
-function updateEQSliders() {
-  for (var i = 0; i < eqBands; i++) {
-    var slider = document.querySelector('[data-eq-band="' + i + '"]');
-    if (slider) slider.value = eqGains[i];
-    var value = document.getElementById('eq-value-' + i);
-    if (value) value.textContent = formatEQGain(eqGains[i]);
+/* What the board is getting and what the charger offers go in the choices
+   themselves. */
+function showSupply(p){
+  var offered={},h='',now=p.supply_mv>0?p.supply_mv/1000:0,auto;
+  (p.offers||[]).forEach(function(o){offered[o.volts]=o.ma;});
+  /* Firmware from before the automatic choice does not report one. */
+  if(p.auto!==undefined){
+    auto=now?' ('+now+' V'+(p.attached&&!p.pd?', no USB-PD':'')+')':
+         ' (supply unknown)';
+    h+="<option value='auto'>Automatic"+(p.auto?auto:'')+'</option>';
   }
-}
-
-async function loadEQ() {
-  try {
-    var resp = await fetch('/api/eq');
-    var data = await resp.json();
-    if (data.success && data.gains && data.gains.length === eqBands) {
-      eqGains = data.gains.map(function(value) {
-        return Math.max(-15, Math.min(15, Math.round(Number(value) || 0)));
-      });
-      updateEQSliders();
-      markEQDirty(false);
-    }
-  } catch (e) {
-    if (location.protocol !== 'file:') {
-      msg('eq-msg', '读取均衡器设置失败', 'err');
-    }
-  }
-}
-
-async function loadOutputChannel() {
-  var select = document.getElementById('audio-channel-mode');
-  if (!select) return;
-  try {
-    var resp = await fetch('/api/audio/channel');
-    var data = await resp.json();
-    if (!data.success) throw new Error(data.error || '读取失败');
-    select.value = String(data.mode);
-    select.disabled = !!data.locked;
-    select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
-  } catch (e) {
-    select.disabled = true;
-    if (location.protocol !== 'file:') {
-      msg('audio-channel-msg', '读取输出声道失败', 'err');
-    }
-  }
-}
-
-async function saveOutputChannel() {
-  var select = document.getElementById('audio-channel-mode');
-  if (!select) return;
-  select.disabled = true;
-  try {
-    var resp = await fetch('/api/audio/channel', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({mode: Number(select.value)})
-    });
-    var data = await resp.json();
-    if (!data.success) throw new Error(data.error || '保存失败');
-    select.value = String(data.mode);
-    select.disabled = !!data.locked;
-    select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
-    msg('audio-channel-msg', '输出声道已保存', 'ok');
-  } catch (e) {
-    msg('audio-channel-msg', e.message || '保存输出声道失败', 'err');
-    await loadOutputChannel();
-  } finally {
-    if (!select.title) select.disabled = false;
-  }
-}
-
-async function postEQ(gains, successText) {
-  var apply = document.getElementById('eq-apply-btn');
-  var flat = document.getElementById('eq-flat-btn');
-  if (apply) apply.disabled = true;
-  if (flat) flat.disabled = true;
-
-  try {
-    var resp = await fetch('/api/eq', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({gains: gains})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      markEQDirty(false);
-      msg('eq-msg', successText, 'ok');
-    } else {
-      markEQDirty(true);
-      msg('eq-msg', data.error || '均衡器应用失败', 'err');
-    }
-  } catch (e) {
-    markEQDirty(true);
-    msg('eq-msg', location.protocol === 'file:' ? '本地预览无法应用，烧录后可在设备页面使用。' : '均衡器应用失败', 'err');
-  } finally {
-    if (flat) flat.disabled = false;
-  }
-}
-
-function applyEQ() {
-  postEQ(eqGains, '均衡器已应用');
-}
-
-function resetEQFlat() {
-  eqGains = new Array(eqBands).fill(0);
-  updateEQSliders();
-  document.getElementById('eq-preset').value = '';
-  postEQ(eqGains, '已关闭均衡器');
-}
-
-function loadEQPreset(name) {
-  if (!name || !eqPresets[name]) return;
-  eqGains = eqPresets[name].slice();
-  updateEQSliders();
-  markEQDirty(true);
-}
-
-function formatGPIOValue(value) {
-  if (value === undefined || value === null || value === '') return '-1';
-  var num = Number(value);
-  if (!isFinite(num) || num < 0) return '-1';
-  return 'GPIO' + num;
-}
-
-function setGPIOField(id, value, defaults) {
-  var input = document.getElementById(id);
-  if (!input) return;
-  input.value = formatGPIOValue(value);
-  if (defaults && Object.prototype.hasOwnProperty.call(defaults, id)) {
-    input.placeholder = formatGPIOValue(defaults[id]);
-    var hint = document.querySelector('[data-default-for="' + id + '"]');
-    if (hint) hint.textContent = '默认值：' + formatGPIOValue(defaults[id]);
-  }
-}
-
-async function loadGPIOConfig() {
-  try {
-    var resp = await fetch('/api/gpio/config');
-    var data = await resp.json();
-    if (!data.success) return;
-    gpioDefaults = data.defaults || {};
-    gpioFields.forEach(function(id) {
-      setGPIOField(id, data.config ? data.config[id] : -1, gpioDefaults);
-    });
-  } catch (e) {
-    msg('gpio-msg', '加载 GPIO 配置失败', 'err');
-  }
-}
-
-function restoreGPIODefaults() {
-  gpioFields.forEach(function(id) {
-    setGPIOField(id, gpioDefaults[id], gpioDefaults);
+  (p.choices||[]).slice().reverse().forEach(function(c){
+    var t=c+' V';
+    if(p.pd)t+=offered[c]?' — '+(offered[c]/1000).toFixed(1)+' A':' (not offered)';
+    /* A charger that cannot give the voltage asked for gives less. */
+    if(!p.auto&&c===p.volts&&now&&now!==c)t+=', getting '+now+' V';
+    h+="<option value='"+c+"'>"+t+'</option>';
   });
-  msg('gpio-msg', '表单已恢复默认 GPIO 值，保存后生效。', 'info');
+  $('pd-volts').innerHTML=h;
+  $('pd-volts').value=p.auto?'auto':String(p.volts);
+  $('pd-group').hidden=false;
+}
+async function loadPower(pd){
+  try{showGain(await Shell.get('/api/audio/digital-gain'));}
+  catch(e){console.warn('Could not load the digital gain',e);}
+  if(!pd)return;
+  try{showSupply(await Shell.get('/api/power/usb-pd'));}
+  catch(e){
+    /* A board whose trigger is not answering still reports its choices. */
+    if(e.data&&e.data.choices)showSupply(e.data);
+    else console.warn('Could not load the USB-C supply',e);}
+}
+async function saveGain(){
+  var sel=$('gain-db');
+  try{showGain(await Shell.post('/api/audio/digital-gain',
+                                {db:Number(sel.value)}));
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
+}
+async function saveAnalog(){
+  var sel=$('again-db'),v=sel.value;
+  try{showGain(await Shell.post('/api/audio/digital-gain',
+                                v==='auto'?{analog_auto:true}:
+                                {analog_db:Number(v)}));
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
+}
+async function saveVolts(){
+  var sel=$('pd-volts'),v=sel.value;
+  sel.disabled=true;
+  try{showSupply(await Shell.post('/api/power/usb-pd',
+                                  v==='auto'?{auto:true}:{volts:Number(v)}));
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);}
+  sel.disabled=false;
+  /* An automatic analog gain follows the new supply. */
+  loadPower(false);
 }
 
-async function saveGPIOConfig() {
-  var payload = {};
-  gpioFields.forEach(function(id) {
-    var input = document.getElementById(id);
-    payload[id] = input ? input.value.trim() : '';
+async function loadWiring(){
+  try{var p=await Shell.get('/api/audio/pbtl');
+    wiring.pbtl=!!p.pbtl;$('pbtl-mode').value=p.pbtl?'1':'0';
+    $('pbtl-mode').disabled=!!p.forced;$('pbtl-hint').hidden=!p.forced;
+    $('pbtl-group').hidden=false;$('amp-box').hidden=false;}
+  catch(e){console.warn('Could not load the primary amplifier wiring',e);}
+  try{var d=await Shell.get('/api/audio/dual');
+    if(d.success&&d.devices>1){dualDevices=d.devices;wiring.dual=!!d.pbtl;
+      $('dual-mode').value=d.pbtl?'1':'0';
+      $('dual-group').hidden=false;$('amp-box').hidden=false;
+      $('pbtl-label').textContent='Primary amplifier wiring';}}
+  catch(e){console.warn('Could not load the second amplifier wiring',e);}
+  /* Nothing to rewire when the board fixes the only amplifier. */
+  $('wiring-hint').hidden=$('pbtl-mode').disabled&&$('dual-group').hidden;
+  applyChan();
+}
+async function saveWiring(which){
+  var sel=$(which+'-mode'),v=Number(sel.value),pbtl=v===1;
+  var undo=function(){sel.value=wiring[which]?'1':'0';};
+  if(pbtl===wiring[which])return;
+  if(!confirm(WARN[which][v])){undo();return;}
+  try{var d=await Shell.post('/api/audio/'+which,{pbtl:pbtl});
+    if(!d.success)throw new Error(d.error);
+    wiring[which]=pbtl;Shell.tick(sel,true,'Saved; rewire, then restart');
+    Shell.refresh();}
+  catch(e){undo();Shell.tick(sel,false,e.message);}
+}
+
+Shell.info().then(async function(i){
+  await loadChannel();
+  /* Only a TAS58xx build registers the wiring; asking anyway logs a
+     warning on the device for every page load. */
+  if(i.dual_supported)await loadWiring();
+  loadLinks(i);
+  /* Only a TAS58xx build has a digital gain, and only a USB-C board a
+     supply. */
+  if(i.dual_supported)await loadPower(i.usb_pd_supported);
+}).catch(function(){});
+
+/* ---- playback ---- */
+var airplayV1=false,sendspinOn=false;
+
+async function saveName(){
+  var inp=$('dev-name'),n=inp.value.trim(),b=$('name-btn');
+  if(!n){Shell.tick(b,false,'Enter a name');return;}
+  try{var d=await Shell.post('/api/device/name',{name:n});
+    if(!d.success)throw new Error(d.error);
+    inp.value='';inp.placeholder=n;Shell.tick(b,true);Shell.refresh();}
+  catch(e){Shell.tick(b,false,e.message);}
+}
+$('dev-name').addEventListener('keydown',function(e){if(e.key==='Enter')saveName();});
+
+async function saveAirplayMode(){
+  var sel=$('airplay-mode'),v1=sel.value==='1';
+  try{var d=await Shell.post('/api/airplay/mode',{v1:v1});
+    if(!d.success)throw new Error(d.error);
+    airplayV1=v1;Shell.tick(sel,true);Shell.refresh();}
+  catch(e){sel.value=airplayV1?'1':'0';Shell.tick(sel,false,e.message);}
+}
+async function loadAirPlayMetadataConfig(){
+  var input=$('airplay-metadata-enabled');
+  try{var d=await Shell.get('/api/airplay/metadata');
+    input.checked=!!d.enabled;input.dataset.savedState=d.enabled?'true':'false';
+    input.disabled=false;}
+  catch(e){msg('metadata-msg','读取音频元数据设置失败：'+e.message,'err');}
+}
+async function applyAirPlayMetadataChange(input){
+  var previous=input.dataset.savedState==='true',requested=input.checked;
+  input.disabled=true;
+  try{var d=await Shell.post('/api/airplay/metadata',{enabled:requested});
+    if(!d.success)throw new Error(d.error);
+    input.dataset.savedState=requested?'true':'false';
+    msg('metadata-msg','音频元数据设置已保存并实时生效。','ok');}
+  catch(e){input.checked=previous;msg('metadata-msg','保存失败：'+e.message,'err');}
+  input.disabled=false;
+}
+async function saveSendspin(){
+  var sel=$('sendspin-enable'),en=sel.value==='1';
+  try{var d=await Shell.post('/api/sendspin/mode',{enabled:en});
+    if(!d.success)throw new Error(d.error);
+    sendspinOn=en;Shell.tick(sel,true);Shell.refresh();}
+  catch(e){sel.value=sendspinOn?'1':'0';Shell.tick(sel,false,e.message);}
+}
+function showPairing(i){
+  $('pair-box').hidden=!i.sendspin_active;
+  $('ss-pin').textContent=i.sendspin_pairing_pin||'-';
+  $('ss-paired').textContent=i.sendspin_paired!=null?i.sendspin_paired:'-';
+}
+async function reloadPairing(){
+  try{var d=await Shell.get('/api/system/info');showPairing(d.info);}catch(e){}
+}
+async function unpair(){
+  if(!confirm('Forget every paired Sendspin server?\n\nEach has to pair again with the PIN.'))return;
+  try{await Shell.post('/api/sendspin/unpair');msg('ss-msg','Paired servers forgotten.','ok');}
+  catch(e){
+    /* A connected server still holds its side; unpairing there clears both. */
+    if(e.status===409&&e.data&&/connected/.test(e.data.error)&&
+       confirm('A server is connected. Unpair it from the server instead, so '+
+               'both sides forget.\n\nForget it here only anyway?')){
+      try{await Shell.post('/api/sendspin/unpair?force=1');msg('ss-msg','Paired servers forgotten.','ok');}
+      catch(e2){msg('ss-msg',e2.message,'err');}}
+    else msg('ss-msg',e.message,'err');}
+  reloadPairing();
+}
+async function resetIdentity(){
+  if(!confirm('Give this speaker a new Sendspin identity?\n\nServers see it as a '+
+              'new device and every pairing is lost.'))return;
+  try{await Shell.post('/api/sendspin/reset-identity');msg('ss-msg','New identity made.','ok');}
+  catch(e){msg('ss-msg',e.message,'err');}
+  reloadPairing();
+}
+
+Shell.info().then(async function(i){
+  $('dev-name').value=i.device_name||'';
+  try{var d=await Shell.get('/api/airplay/mode');
+    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
+  catch(e){console.warn('Could not load the AirPlay mode',e);}
+  /* Only a Sendspin build registers /api/sendspin/mode. */
+  if(i.sendspin_supported){
+    $('sendspin-box').hidden=false;showPairing(i);
+    try{var s=await Shell.get('/api/sendspin/mode');
+      sendspinOn=!!s.enabled;$('sendspin-enable').value=s.enabled?'1':'0';}
+    catch(e){console.warn('Could not load the Sendspin setting',e);}}
+}).catch(function(){});
+loadAirPlayMetadataConfig();
+
+
+/* ---- device ---- */
+function uptime(s){if(s==null)return '-';var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m';}
+function a(href,text){var e=Shell.el('a','btn btn-secondary',text);e.href=href;return e;}
+
+function showInfo(i){
+  $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
+  $('i-fw').textContent=i.firmware_version||'-';
+  $('i-up').textContent=uptime(i.uptime_s);
+  $('i-heap').textContent=Math.round(i.free_heap/1024)+' KB';
+  $('i-reset').textContent=i.reset_reason||'-';
+  /* Only a TAS58xx board that can read its supply reports one. */
+  $('i-supply-row').hidden=!(i.supply_mv>0);
+  if(i.supply_mv>0)$('i-supply').textContent=(i.supply_mv/1000).toFixed(1)+' V';
+}
+
+function loadLinks(i){
+  var links=$('eq-links');links.textContent='';
+  if(i.eq_supported||i.sub_supported)links.appendChild(a('/bq','Equaliser'));
+  if(i.hf1_supported||i.hf3_supported)links.appendChild(a('/hf','HybridFlow tuning'));
+}
+
+Shell.info().then(showInfo).catch(function(){});
+setInterval(function(){
+  if(document.hidden)return;
+  Shell.get('/api/system/info').then(function(d){showInfo(d.info);}).catch(function(){});
+},30000);
+
+/* ---- system ---- */
+
+function refreshOTAControls(){
+  var fw=$('fw-file').files[0],storage=$('storage-file').files[0];
+  $('fw-name').textContent=fw?fw.name+' ('+Math.round(fw.size/1024)+' KB)':'未选择 firmware.bin';
+  $('storage-name').textContent=storage?storage.name+' ('+Math.round(storage.size/1024)+' KB)':'未选择 spiffs.bin';
+  $('ota-btn').disabled=!fw;$('storage-btn').disabled=!storage;
+  $('both-btn').disabled=!(fw&&storage);
+}
+$('fw-file').onchange=refreshOTAControls;
+$('storage-file').onchange=refreshOTAControls;
+
+/* XMLHttpRequest is used so large images show real upload progress. */
+function uploadBinary(file,url,barId,msgId,restarts){
+  return new Promise(function(resolve,reject){
+    var bar=$(barId);bar.hidden=false;bar.firstChild.style.width='0%';
+    msg(msgId,'正在上传 '+file.name+'…','info');
+    var x=new XMLHttpRequest();
+    var uploadComplete=false;
+    x.open('POST',url);x.setRequestHeader('Content-Type','application/octet-stream');
+    x.upload.onload=function(){uploadComplete=true;};
+    x.upload.onprogress=function(e){if(e.lengthComputable)
+      bar.firstChild.style.width=(100*e.loaded/e.total).toFixed(1)+'%';};
+    x.onload=function(){
+      if(x.status===200){bar.firstChild.style.width='100%';
+        msg(msgId,restarts?'安装完成，设备正在重启…':'网页资源已写入，继续安装应用固件…','ok');
+        if(restarts)Shell.waitForRestart('更新完成；设备重启后页面会自动刷新。');
+        resolve();
+      }else{var e=new Error(x.responseText||('HTTP '+x.status));msg(msgId,'安装失败：'+e.message,'err');reject(e);}
+    };
+    x.onerror=function(){
+      if(restarts&&uploadComplete){msg(msgId,'上传已完成，连接关闭；设备可能正在重启。','info');Shell.waitForRestart();resolve();}
+      else{var e=new Error('上传连接中断');msg(msgId,e.message,'err');reject(e);}
+    };
+    x.send(file);
   });
-
-  try {
-    var resp = await fetch('/api/gpio/config', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(payload)
-    });
-    var data = await resp.json();
-    if (data.success) {
-      msg('gpio-msg', data.message || 'GPIO 配置已保存，正在重启...', 'ok');
-    } else {
-      msg('gpio-msg', data.error || '保存 GPIO 配置失败', 'err');
-    }
-  } catch (e) {
-    msg('gpio-msg', '保存 GPIO 配置失败', 'err');
-  }
+}
+function startOTA(){
+  var f=$('fw-file').files[0];if(!f)return;
+  if(!confirm('安装应用固件并重启？播放会暂时中断。'))return;
+  setOTABusy(true);uploadBinary(f,'/api/ota/update','ota-bar','ota-msg',true)
+    .catch(function(){}).finally(function(){setOTABusy(false);});
+}
+function startStorageUpdate(){
+  var f=$('storage-file').files[0];if(!f)return;
+  if(!confirm('安装网页资源并重启？播放会暂时中断。'))return;
+  setOTABusy(true);uploadBinary(f,'/api/storage/update','storage-bar','storage-msg',true)
+    .catch(function(){}).finally(function(){setOTABusy(false);});
+}
+async function startBothUpdates(){
+  var fw=$('fw-file').files[0],storage=$('storage-file').files[0];
+  if(!(fw&&storage))return;
+  if(!confirm('先安装网页资源，再安装应用固件，最后只重启一次。继续吗？'))return;
+  setOTABusy(true);
+  try{await uploadBinary(storage,'/api/storage/update?reboot=0','storage-bar','storage-msg',false);
+    await uploadBinary(fw,'/api/ota/update','ota-bar','ota-msg',true);}
+  catch(e){}
+  finally{setOTABusy(false);}
+}
+function setOTABusy(b){
+  ['fw-file','storage-file','ota-btn','storage-btn','both-btn'].forEach(function(id){$(id).disabled=b;});
+  if(!b)refreshOTAControls();
 }
 
-async function scanWiFi() {
-  var list = document.getElementById('wifi-list');
-  var ssidInput = document.getElementById('wifi-ssid');
-  var scanBtn = document.getElementById('wifi-scan-btn');
-  list.innerHTML = '<div class="msg info">正在扫描无线网络...</div>';
-  if (scanBtn) scanBtn.disabled = true;
-  try {
-    var resp = await fetch('/api/wifi/scan');
-    var data = await resp.json();
-    if (data.success && data.networks && data.networks.length) {
-      var networks = data.networks.slice().sort(function(a, b) {
-        return (Number(b.rssi) || -999) - (Number(a.rssi) || -999);
-      });
-      var strongestSSID = '';
-      var strongestItem = null;
-      list.innerHTML = '';
-      networks.forEach(function(net) {
-        var ssid = (net.ssid || '').trim();
-        var item = document.createElement('div');
-        item.className = 'wifi-item';
-        item.innerHTML =
-          '<div class="wifi-meta">' +
-            '<span class="ssid">' + (ssid || '隐藏网络') + '</span>' +
-            '<span class="details">信道 ' + net.channel + '</span>' +
-          '</div>' +
-          '<span class="rssi">' + net.rssi + ' dBm</span>';
-        item.onclick = function() {
-          document.querySelectorAll('.wifi-item').forEach(function(node) {
-            node.classList.remove('sel');
-          });
-          item.classList.add('sel');
-          if (ssid) ssidInput.value = ssid;
-        };
-        list.appendChild(item);
-        if (!strongestSSID && ssid) {
-          strongestSSID = ssid;
-          strongestItem = item;
-        }
-      });
-      if (strongestSSID) {
-        ssidInput.value = strongestSSID;
-        if (strongestItem) strongestItem.classList.add('sel');
-        msg('wifi-msg', '已自动填入信号最强的网络：' + strongestSSID, 'info');
-      }
-    } else {
-      list.innerHTML = '<div class="msg info">未发现 Wi‑Fi 网络</div>';
-    }
-  } catch (e) {
-    list.innerHTML = '<div class="msg err">Wi‑Fi 扫描失败</div>';
-  } finally {
-    if (scanBtn) scanBtn.disabled = false;
-  }
-}
-
-async function saveWiFi() {
-  var ssid = document.getElementById('wifi-ssid').value.trim();
-  var password = document.getElementById('wifi-pass').value;
-  if (!ssid) {
-    msg('wifi-msg', '请先输入 Wi‑Fi SSID', 'err');
-    return;
-  }
-
-  try {
-    var resp = await fetch('/api/wifi/config', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ssid: ssid, password: password})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      msg('wifi-msg', 'Wi‑Fi 凭据已保存，正在重启...', 'ok');
-    } else {
-      msg('wifi-msg', data.error || '保存 Wi‑Fi 凭据失败', 'err');
-    }
-  } catch (e) {
-    msg('wifi-msg', '保存 Wi‑Fi 凭据失败', 'err');
-  }
-}
-
-async function saveName() {
-  var name = document.getElementById('dev-name').value.trim();
-  if (!name) {
-    msg('name-msg', '请先输入设备名称', 'err');
-    return;
-  }
-
-  try {
-    var resp = await fetch('/api/device/name', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: name})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      msg('name-msg', data.reannounced ?
-        '设备名称已保存并重新广播。' :
-        '设备名称已保存，网络连接后会更新广播名称。', 'ok');
-      loadInfo();
-    } else {
-      msg('name-msg', data.error || '保存设备名称失败', 'err');
-    }
-  } catch (e) {
-    msg('name-msg', '保存设备名称失败', 'err');
-  }
-}
-
-function updateBrightnessLabel(value) {
-  var percent = Math.max(0, Math.min(100, Number(value) / 255 * 100));
-  document.getElementById('led-brightness').style.setProperty(
-    '--brightness-progress', percent + '%');
-  document.getElementById('led-brightness-value').textContent =
-    Math.round(percent) + '%';
-}
-
-var ledBrightnessSaveTimer = 0;
-var pendingLEDBrightness = null;
-var ledBrightnessSaveInProgress = false;
-
-function queueLEDBrightnessSave(value, immediate) {
-  var brightness = Math.max(0, Math.min(255, parseInt(value, 10) || 0));
-  updateBrightnessLabel(brightness);
-  pendingLEDBrightness = brightness;
+var led=$('led');
+function ledPct(){$('led-pct').textContent=Math.round(led.value/255*100)+'%';}
+var ledBrightnessSaveTimer=0;
+var pendingLEDBrightness=null;
+var ledBrightnessSaveInProgress=false;
+function queueLEDBrightnessSave(value,immediate){
+  led.value=value;ledPct();pendingLEDBrightness=Number(value);
   clearTimeout(ledBrightnessSaveTimer);
-
-  if (immediate) {
-    savePendingLEDBrightness();
-  } else {
-    ledBrightnessSaveTimer = setTimeout(savePendingLEDBrightness, 300);
-  }
+  if(immediate)savePendingLEDBrightness();
+  else ledBrightnessSaveTimer=setTimeout(savePendingLEDBrightness,300);
 }
-
-async function loadBrightness() {
-  try {
-    var resp = await fetch('/api/led/brightness');
-    var data = await resp.json();
-    if (data.success) {
-      var slider = document.getElementById('led-brightness');
-      slider.value = data.brightness;
-      updateBrightnessLabel(data.brightness);
-    }
-  } catch (e) {
-    if (location.protocol !== 'file:') {
-      msg('brightness-msg', '读取 LED 亮度失败', 'err');
-    }
-  }
+async function savePendingLEDBrightness(){
+  if(ledBrightnessSaveInProgress||pendingLEDBrightness===null)return;
+  var brightness=pendingLEDBrightness;pendingLEDBrightness=null;
+  ledBrightnessSaveInProgress=true;
+  try{var d=await Shell.post('/api/led/brightness',{brightness:brightness});
+    if(!d.success)throw new Error(d.error);msg('brightness-msg','LED 亮度已自动保存','ok');}
+  catch(e){msg('brightness-msg','自动保存失败：'+e.message,'err');}
+  finally{ledBrightnessSaveInProgress=false;if(pendingLEDBrightness!==null)savePendingLEDBrightness();}
 }
-
-async function savePendingLEDBrightness() {
-  if (ledBrightnessSaveInProgress || pendingLEDBrightness === null) {
-    return;
-  }
-
-  var brightness = pendingLEDBrightness;
-  pendingLEDBrightness = null;
-  ledBrightnessSaveInProgress = true;
-  try {
-    var resp = await fetch('/api/led/brightness', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({brightness: brightness})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      msg('brightness-msg', 'LED 亮度已自动保存', 'ok');
-    } else {
-      msg('brightness-msg', data.error || '自动保存 LED 亮度失败', 'err');
-    }
-  } catch (e) {
-    msg('brightness-msg', '自动保存 LED 亮度失败', 'err');
-  } finally {
-    ledBrightnessSaveInProgress = false;
-    if (pendingLEDBrightness !== null) {
-      savePendingLEDBrightness();
-    }
-  }
-}
-
-async function loadAirPlayMetadataConfig() {
-  var input = document.getElementById('airplay-metadata-enabled');
-  try {
-    var resp = await fetch('/api/airplay/metadata');
-    var data = await resp.json();
-    if (data.success) {
-      input.checked = !!data.enabled;
-      input.dataset.savedState = data.enabled ? 'true' : 'false';
-      input.disabled = false;
-    } else {
-      msg('metadata-msg', data.error || '读取音频元数据设置失败', 'err');
-    }
-  } catch (e) {
-    if (location.protocol !== 'file:') {
-      msg('metadata-msg', '读取音频元数据设置失败', 'err');
-    }
-  }
-}
-
-async function applyAirPlayMetadataChange(input) {
-  var savedState = input.dataset.savedState;
-  if (savedState !== 'true' && savedState !== 'false') {
-    input.checked = false;
-    return;
-  }
-
-  var previous = savedState === 'true';
-  var requested = input.checked;
-  input.disabled = true;
-
-  try {
-    var resp = await fetch('/api/airplay/metadata', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({enabled: requested})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      input.dataset.savedState = requested ? 'true' : 'false';
-      input.disabled = false;
-      msg('metadata-msg', '音频元数据设置已保存并实时生效。', 'ok');
-    } else {
-      input.checked = previous;
-      input.disabled = false;
-      msg('metadata-msg', data.error || '保存音频元数据设置失败', 'err');
-    }
-  } catch (e) {
-    input.checked = previous;
-    input.disabled = false;
-    msg('metadata-msg', '保存音频元数据设置失败', 'err');
-  }
-}
-
-function updateWebLogControls(enabled) {
-  document.getElementById('log-viewer-btn').disabled = !enabled;
-}
-
-async function loadWebLogConfig() {
-  var input = document.getElementById('web-log-enabled');
-  try {
-    var resp = await fetch('/api/logs');
-    var data = await resp.json();
-    if (data.success) {
-      var enabled = !!data.enabled;
-      input.checked = enabled;
-      input.dataset.savedState = enabled ? 'true' : 'false';
-      input.disabled = false;
-      updateWebLogControls(enabled);
-      msg('web-log-msg',
-          enabled ? '日志记录已开启。' : '日志记录已关闭。',
-          'info');
-    } else {
-      msg('web-log-msg', data.error || '读取日志设置失败', 'err');
-    }
-  } catch (e) {
-    if (location.protocol !== 'file:') {
-      msg('web-log-msg', '读取日志设置失败', 'err');
-    }
-  }
-}
-
-async function applyWebLogChange(input) {
-  var savedState = input.dataset.savedState;
-  if (savedState !== 'true' && savedState !== 'false') {
-    input.checked = false;
-    return;
-  }
-
-  var previous = savedState === 'true';
-  var requested = input.checked;
-  input.disabled = true;
-  updateWebLogControls(false);
-
-  try {
-    var resp = await fetch('/api/logs', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({enabled: requested})
-    });
-    var data = await resp.json();
-    if (data.success) {
-      input.dataset.savedState = requested ? 'true' : 'false';
-      input.disabled = false;
-      updateWebLogControls(requested);
-      msg('web-log-msg',
-          requested ? '日志记录已开启。' :
-                      '日志记录已关闭，后台记录已停止。',
-          'ok');
-    } else {
-      input.checked = previous;
-      input.disabled = false;
-      updateWebLogControls(previous);
-      msg('web-log-msg', data.error || '保存日志设置失败', 'err');
-    }
-  } catch (e) {
-    input.checked = previous;
-    input.disabled = false;
-    updateWebLogControls(previous);
-    msg('web-log-msg', '保存日志设置失败', 'err');
-  }
-}
-
-function openLogViewer() {
-  if (!document.getElementById('log-viewer-btn').disabled) {
-    location.href = '/logs';
-  }
-}
-
-function isUploadBusy() {
-  return !!otaRequest || !!storageRequest || combinedUploadActive;
-}
-
-function hasBothSelections() {
-  return !!document.getElementById('fw-file').files[0] &&
-         !!document.getElementById('storage-file').files[0];
-}
-
-function clearCombinedUploadMessage() {
-  var el = document.getElementById('ota-both-msg');
-  if (el) el.innerHTML = '';
-}
-
-function updateOTAButtons() {
-  var input = document.getElementById('fw-file');
-  var file = input.files[0];
-  var busy = isUploadBusy();
-  document.getElementById('fw-picker-btn').disabled = busy;
-  document.getElementById('ota-btn').disabled = !file || busy;
-  document.getElementById('ota-cancel-btn').disabled = !otaRequest;
-  document.getElementById('ota-selected-remove').disabled = !file || busy;
-}
-
-function updateStorageButtons() {
-  var input = document.getElementById('storage-file');
-  var file = input.files[0];
-  var busy = isUploadBusy();
-  document.getElementById('storage-picker-btn').disabled = busy;
-  document.getElementById('storage-btn').disabled = !file || busy;
-  document.getElementById('storage-cancel-btn').disabled = !storageRequest;
-  document.getElementById('storage-selected-remove').disabled = !file || busy;
-}
-
-function updateCombinedOTAButton() {
-  var actions = document.getElementById('ota-both-actions');
-  var uploadBtn = document.getElementById('ota-both-btn');
-  var cancelBtn = document.getElementById('ota-both-cancel-btn');
-  var bothSelected = hasBothSelections();
-  var busy = isUploadBusy();
-
-  actions.hidden = !bothSelected;
-  uploadBtn.disabled = !bothSelected || busy;
-
-  if (combinedUploadActive) {
-    cancelBtn.textContent = '取消双 OTA 上传';
-    cancelBtn.disabled = !otaRequest && !storageRequest;
-  } else {
-    cancelBtn.textContent = '取消已选两个固件';
-    cancelBtn.disabled = !bothSelected || busy;
-  }
-}
-
-function refreshOTAControls() {
-  updateOTAButtons();
-  updateStorageButtons();
-  updateCombinedOTAButton();
-}
-
-function setOTASelectionText(file) {
-  document.getElementById('fw-picker-value').textContent = file
-    ? file.name
-    : '';
-  document.getElementById('ota-selected-file').hidden = !file;
-  document.getElementById('ota-selected-name').textContent = file ? file.name : '';
-  document.getElementById('ota-selected-size').textContent = file ? formatBytes(file.size) : '';
-}
-
-function setOTAProgress(percent, label, note) {
-  var card = document.getElementById('ota-progress-card');
-  var fill = document.getElementById('ota-progress-fill');
-  var value = document.getElementById('ota-progress-value');
-  var labelEl = document.getElementById('ota-progress-label');
-  var noteEl = document.getElementById('ota-progress-note');
-  var safePercent = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  card.hidden = false;
-  fill.style.width = safePercent + '%';
-  value.textContent = safePercent + '%';
-  if (label) labelEl.textContent = label;
-  if (note) noteEl.textContent = note;
-}
-
-function resetOTAProgress() {
-  var card = document.getElementById('ota-progress-card');
-  document.getElementById('ota-progress-fill').style.width = '0%';
-  document.getElementById('ota-progress-value').textContent = '0%';
-  document.getElementById('ota-progress-label').textContent = '等待上传';
-  document.getElementById('ota-progress-note').textContent = '设备将在上传完成后自动重启。';
-  card.hidden = true;
-}
-
-function clearOTASelection() {
-  if (isUploadBusy()) return;
-  var input = document.getElementById('fw-file');
-  input.value = '';
-  setOTASelectionText(null);
-  resetOTAProgress();
-  document.getElementById('ota-msg').innerHTML = '';
-  clearCombinedUploadMessage();
-  refreshOTAControls();
-}
-
-function cancelOTAUpload() {
-  if (otaRequest) {
-    otaRequest.abort();
-  }
-}
-
-function setStorageSelectionText(file) {
-  document.getElementById('storage-picker-value').textContent = file
-    ? file.name
-    : '';
-  document.getElementById('storage-selected-file').hidden = !file;
-  document.getElementById('storage-selected-name').textContent = file ? file.name : '';
-  document.getElementById('storage-selected-size').textContent = file ? formatBytes(file.size) : '';
-}
-
-function setStorageProgress(percent, label, note) {
-  var card = document.getElementById('storage-progress-card');
-  var fill = document.getElementById('storage-progress-fill');
-  var value = document.getElementById('storage-progress-value');
-  var labelEl = document.getElementById('storage-progress-label');
-  var noteEl = document.getElementById('storage-progress-note');
-  var safePercent = Math.max(0, Math.min(100, Math.round(percent || 0)));
-  card.hidden = false;
-  fill.style.width = safePercent + '%';
-  value.textContent = safePercent + '%';
-  if (label) labelEl.textContent = label;
-  if (note) noteEl.textContent = note;
-}
-
-function resetStorageProgress() {
-  var card = document.getElementById('storage-progress-card');
-  document.getElementById('storage-progress-fill').style.width = '0%';
-  document.getElementById('storage-progress-value').textContent = '0%';
-  document.getElementById('storage-progress-label').textContent = '等待上传';
-  document.getElementById('storage-progress-note').textContent = '资源更新完成后设备将自动重启。';
-  card.hidden = true;
-}
-
-function clearStorageSelection() {
-  if (isUploadBusy()) return;
-  var input = document.getElementById('storage-file');
-  input.value = '';
-  setStorageSelectionText(null);
-  resetStorageProgress();
-  document.getElementById('storage-msg').innerHTML = '';
-  clearCombinedUploadMessage();
-  refreshOTAControls();
-}
-
-function clearBothSelections() {
-  if (isUploadBusy()) return;
-  document.getElementById('fw-file').value = '';
-  document.getElementById('storage-file').value = '';
-  setOTASelectionText(null);
-  setStorageSelectionText(null);
-  resetOTAProgress();
-  resetStorageProgress();
-  document.getElementById('ota-msg').innerHTML = '';
-  document.getElementById('storage-msg').innerHTML = '';
-  clearCombinedUploadMessage();
-  refreshOTAControls();
-}
-
-function cancelBothOTAAction() {
-  if (combinedUploadActive) {
-    if (storageRequest) {
-      storageRequest.abort();
-      return;
-    }
-    if (otaRequest) {
-      otaRequest.abort();
-    }
-    return;
-  }
-
-  clearBothSelections();
-}
-
-function cancelStorageUpload() {
-  if (storageRequest) {
-    storageRequest.abort();
-  }
-}
-
-function formatBytes(bytes) {
-  if (!isFinite(bytes) || bytes <= 0) return '0 B';
-  var units = ['B', 'KB', 'MB', 'GB'];
-  var index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  var value = bytes / Math.pow(1024, index);
-  return value.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
-}
-
-function beginBinaryUpload(options) {
-  return new Promise(function(resolve, reject) {
-    var request = new XMLHttpRequest();
-    var uploadCompleted = false;
-    var finished = false;
-
-    function releaseRequest() {
-      if (finished) return false;
-      finished = true;
-      options.setRequest(null);
-      return true;
-    }
-
-    options.setRequest(request);
-    request.open('POST', options.url, true);
-    request.setRequestHeader('Content-Type', 'application/octet-stream');
-    options.onStart();
-
-    request.upload.onprogress = function(event) {
-      if (!event.lengthComputable) return;
-      if (event.loaded >= event.total) uploadCompleted = true;
-      options.onProgress(event, uploadCompleted);
-    };
-
-    request.onload = function() {
-      var responseText = request.responseText || '';
-      if (!releaseRequest()) return;
-      if (request.status >= 200 && request.status < 300) {
-        options.onSuccess(responseText);
-        resolve({responseText: responseText, status: request.status});
-      } else {
-        options.onFailure(responseText);
-        reject({message: responseText || options.failureMessage, silent: true});
-      }
-    };
-
-    request.onerror = function() {
-      if (!releaseRequest()) return;
-      if (uploadCompleted && options.allowDisconnectAfterUpload) {
-        options.onDisconnectAfterUpload();
-        resolve({disconnectedAfterUpload: true, status: 0});
-      } else {
-        options.onError(uploadCompleted);
-        reject({message: options.failureMessage, silent: true});
-      }
-    };
-
-    request.onabort = function() {
-      if (!releaseRequest()) return;
-      options.onAbort();
-      reject({aborted: true, silent: true});
-    };
-
-    request.send(options.file);
-  });
-}
-
-function uploadOTAFile(file, isCombinedFlow) {
-  return beginBinaryUpload({
-    file: file,
-    url: '/api/ota/update',
-    failureMessage: '固件上传失败，请重试。',
-    allowDisconnectAfterUpload: true,
-    setRequest: function(request) {
-      otaRequest = request;
-      refreshOTAControls();
-    },
-    onStart: function() {
-      msg('ota-msg', isCombinedFlow ? '正在上传应用固件，完成后设备会统一重启。' : '正在上传固件镜像...', 'info');
-      setOTAProgress(
-        0,
-        isCombinedFlow ? '准备上传应用固件' : '准备上传固件',
-        isCombinedFlow ? '网页资源已就绪，正在将应用固件发送到设备。' : '正在将固件镜像发送到设备。'
-      );
-    },
-    onProgress: function(event, uploadCompleted) {
-      var percent = event.total > 0 ? (event.loaded / event.total) * 100 : 0;
-      if (uploadCompleted) {
-        setOTAProgress(
-          100,
-          '上传完成',
-          isCombinedFlow ? '应用固件传输完成，等待设备校验后统一重启。' : '固件传输完成，等待设备校验并自动重启。'
-        );
-      } else {
-        setOTAProgress(percent, '上传中', '已发送 ' + formatBytes(event.loaded) + ' / ' + formatBytes(event.total));
-      }
-    },
-    onSuccess: function() {
-      setOTAProgress(
-        100,
-        '升级完成',
-        isCombinedFlow ? '两个更新都已提交，设备正在应用新固件并重启。' : '设备正在应用固件并重启。'
-      );
-      msg('ota-msg', isCombinedFlow ? '应用固件已上传，设备正在完成双 OTA 升级并重启...' : '固件已上传，设备正在重启...', 'ok');
-    },
-    onFailure: function(responseText) {
-      setOTAProgress(0, '升级失败', '设备返回了错误响应，请重新选择固件后再试。');
-      msg('ota-msg', responseText || '固件上传失败，请重试。', 'err');
-    },
-    onDisconnectAfterUpload: function() {
-      setOTAProgress(100, '等待重启', '固件传输已完成，设备可能正在应用更新并重启。');
-      msg('ota-msg', '固件传输已完成，设备可能正在重启。', 'ok');
-    },
-    onError: function() {
-      setOTAProgress(0, '上传失败', '上传中断，请重新选择固件后再试。');
-      msg('ota-msg', '固件上传失败，请重试。', 'err');
-    },
-    onAbort: function() {
-      setOTAProgress(0, '上传已取消', '已取消本次固件上传，已选择的文件仍可再次上传。');
-      msg('ota-msg', '已取消固件上传。', 'info');
-    }
-  });
-}
-
-function uploadStorageFile(file, rebootAfterUpdate) {
-  var isCombinedFlow = !rebootAfterUpdate;
-  return beginBinaryUpload({
-    file: file,
-    url: rebootAfterUpdate ? '/api/storage/update' : '/api/storage/update?reboot=0',
-    failureMessage: '网页资源上传失败，请重试。',
-    allowDisconnectAfterUpload: rebootAfterUpdate,
-    setRequest: function(request) {
-      storageRequest = request;
-      refreshOTAControls();
-    },
-    onStart: function() {
-      msg('storage-msg', isCombinedFlow ? '正在上传网页资源镜像，完成后会自动继续上传应用固件。' : '正在上传网页资源镜像...', 'info');
-      setStorageProgress(
-        0,
-        isCombinedFlow ? '准备上传网页资源' : '准备上传资源包',
-        isCombinedFlow ? '正在将 spiffs.bin 写入 storage 分区；完成后会继续上传应用固件。' : '正在将 spiffs.bin 发送到 storage 分区更新接口。'
-      );
-    },
-    onProgress: function(event, uploadCompleted) {
-      var percent = event.total > 0 ? (event.loaded / event.total) * 100 : 0;
-      if (uploadCompleted) {
-        setStorageProgress(
-          100,
-          '上传完成',
-          isCombinedFlow ? '网页资源传输完成，等待设备写入 storage 分区并继续应用 OTA。' : '资源镜像传输完成，等待设备写入 storage 分区并自动重启。'
-        );
-      } else {
-        setStorageProgress(percent, '上传中', '已发送 ' + formatBytes(event.loaded) + ' / ' + formatBytes(event.total));
-      }
-    },
-    onSuccess: function() {
-      setStorageProgress(
-        100,
-        isCombinedFlow ? '网页资源已就绪' : '更新完成',
-        isCombinedFlow ? '网页资源已写入完成，正在继续上传应用固件。' : '设备正在应用网页资源并重启。'
-      );
-      msg('storage-msg', isCombinedFlow ? '网页资源已写入，正在继续上传应用固件...' : '网页资源已上传，设备正在重启...', 'ok');
-    },
-    onFailure: function(responseText) {
-      setStorageProgress(0, '更新失败', '设备返回了错误响应，请确认文件来自当前板型的 spiffs.bin。');
-      msg('storage-msg', responseText || '网页资源上传失败，请重试。', 'err');
-    },
-    onDisconnectAfterUpload: function() {
-      setStorageProgress(100, '等待重启', '资源镜像可能已上传完成，设备正在重启。');
-      msg('storage-msg', '网页资源传输已完成，设备可能正在重启。', 'ok');
-    },
-    onError: function() {
-      setStorageProgress(0, '上传失败', '上传中断，请重新选择资源包后再试。');
-      msg('storage-msg', '网页资源上传失败，请重试。', 'err');
-    },
-    onAbort: function() {
-      setStorageProgress(0, '上传已取消', '已取消本次网页资源上传，已选择的文件仍可再次上传。');
-      msg('storage-msg', '已取消网页资源上传。', 'info');
-    }
-  });
-}
-
-function startOTA() {
-  var file = document.getElementById('fw-file').files[0];
-  if (!file) {
-    msg('ota-msg', '请先选择固件文件', 'err');
-    return;
-  }
-
-  if (isUploadBusy()) return;
-  uploadOTAFile(file, false).catch(function() {});
-}
-
-function startStorageUpdate() {
-  var file = document.getElementById('storage-file').files[0];
-  if (!file) {
-    msg('storage-msg', '请先选择资源包文件', 'err');
-    return;
-  }
-
-  if (!confirm('即将更新网页资源分区。该操作不会覆盖应用固件，但设备会在完成后自动重启。现在继续吗？')) {
-    return;
-  }
-
-  if (isUploadBusy()) return;
-  uploadStorageFile(file, true).catch(function() {});
-}
-
-async function startBothUpdates() {
-  var otaFile = document.getElementById('fw-file').files[0];
-  var storageFile = document.getElementById('storage-file').files[0];
-
-  if (!otaFile || !storageFile) {
-    msg('ota-both-msg', '请先同时选择应用固件和网页资源包。', 'err');
-    return;
-  }
-
-  if (isUploadBusy()) return;
-
-  if (!confirm('将先更新网页资源，再更新应用固件，最后只重启一次设备。现在继续吗？')) {
-    return;
-  }
-
-  combinedUploadActive = true;
-  refreshOTAControls();
-  msg('ota-both-msg', '正在执行双 OTA 升级：先上传网页资源，再上传应用固件。', 'info');
-
-  try {
-    await uploadStorageFile(storageFile, false);
-    msg('ota-both-msg', '网页资源已写入，正在继续上传应用固件。', 'info');
-    await uploadOTAFile(otaFile, true);
-    msg('ota-both-msg', '两个固件都已提交，设备正在应用更新并重启。', 'ok');
-  } catch (error) {
-    if (error && error.aborted) {
-      msg('ota-both-msg', '双 OTA 升级已取消。', 'info');
-    } else {
-      msg('ota-both-msg', (error && error.message) || '双 OTA 升级失败，请重试。', 'err');
-    }
-  } finally {
-    combinedUploadActive = false;
-    refreshOTAControls();
-  }
-}
-
-async function restart() {
-  if (!confirm('现在重启设备吗？')) return;
-  try {
-    var resp = await fetch('/api/system/restart', {method: 'POST'});
-    var data = await resp.json();
-    if (data.success) {
-      msg('system-msg', '已向设备发送重启指令。', 'info');
-    } else {
-      msg('system-msg', data.error || '发送重启指令失败。', 'err');
-    }
-  } catch (e) {
-    msg('system-msg', '发送重启指令失败。', 'err');
-  }
-}
-
-async function enableAP() {
-  try {
-    var resp = await fetch('/api/wifi/enable-ap', {method: 'POST'});
-    var data = await resp.json();
-    if (data.success) {
-      msg('system-msg', '已开启 AP，可连接配网热点后访问 192.168.4.1。', 'ok');
-    } else {
-      msg('system-msg', data.error || '开启 AP 失败。', 'err');
-    }
-  } catch (e) {
-    msg('system-msg', '开启 AP 失败。', 'err');
-  }
-}
-
-async function resetWiFi() {
-  if (!confirm('清除已保存的 Wi‑Fi 后，设备将重启并回到 AP 配网模式。现在继续吗？')) return;
-  try {
-    var resp = await fetch('/api/wifi/reset', {method: 'POST'});
-    var data = await resp.json();
-    if (data.success) {
-      msg('system-msg', '已清除 Wi‑Fi 凭据，设备正在重启到 AP 配网模式。', 'ok');
-    } else {
-      msg('system-msg', data.error || '重置 Wi‑Fi 失败。', 'err');
-    }
-  } catch (e) {
-    msg('system-msg', '重置 Wi‑Fi 失败。', 'err');
-  }
-}
-
-function formatRSSI(value) {
-  if (value === null || value === undefined) return '-';
-  var quality = '较差';
-  if (value >= -55) quality = '优秀';
-  else if (value >= -65) quality = '良好';
-  else if (value >= -75) quality = '一般';
-  return value + ' dBm（' + quality + '）';
-}
-
-async function loadInfo() {
-  try {
-    var resp = await fetch('/api/system/info');
-    var data = await resp.json();
-    if (!data.success) return;
-
-    var info = data.info;
-    document.getElementById('info-ip').textContent = info.ip || '-';
-    document.getElementById('info-mac').textContent = info.mac || '-';
-    document.getElementById('info-name').textContent = info.device_name || '-';
-    document.getElementById('info-heap').textContent = Math.round(info.free_heap / 1024) + ' KB';
-    document.getElementById('info-fw').textContent = info.firmware_version || '-';
-    document.getElementById('info-ssid').textContent = info.wifi_ssid || '-';
-    document.getElementById('info-rssi').textContent = formatRSSI(info.wifi_rssi);
-    document.getElementById('info-chan').textContent = info.wifi_channel || '-';
-    document.getElementById('info-phy').textContent = info.wifi_phy || '-';
-    document.getElementById('info-bssid').textContent = info.wifi_bssid || '-';
-
-    var wifiInput = document.getElementById('wifi-ssid');
-    var displaySSID = info.saved_wifi_ssid || info.wifi_ssid || '';
-    if (wifiInput && displaySSID &&
-        (wifiInput.value === '' || wifiInput.value === wifiInput.dataset.loadedSsid)) {
-      wifiInput.value = displaySSID;
-      wifiInput.dataset.loadedSsid = displaySSID;
-    }
-
-    var eqMode = document.getElementById('eq-mode');
-    if (eqMode) {
-      eqMode.textContent = info.eq_mode === 'hardware' ? '硬件 EQ' : '软件 EQ';
-    }
-
-    var nameInput = document.getElementById('dev-name');
-    var currentName = info.device_name || '';
-    if (nameInput &&
-        (nameInput.value === '' || nameInput.value === nameInput.dataset.loadedName)) {
-      nameInput.value = currentName;
-      nameInput.dataset.loadedName = currentName;
-    }
-  } catch (e) {}
-}
-
-window.onload = function() {
-  buildEQSliders();
-  loadEQ();
-
-  document.getElementById('fw-file').onchange = function(event) {
-    var file = event.target.files[0];
-    setOTASelectionText(file || null);
-    resetOTAProgress();
-    document.getElementById('ota-msg').innerHTML = '';
-    clearCombinedUploadMessage();
-    refreshOTAControls();
-  };
-
-  document.getElementById('storage-file').onchange = function(event) {
-    var file = event.target.files[0];
-    setStorageSelectionText(file || null);
-    resetStorageProgress();
-    document.getElementById('storage-msg').innerHTML = '';
-    clearCombinedUploadMessage();
-    refreshOTAControls();
-  };
-
-  loadInfo();
-  loadOutputChannel();
-  loadBrightness();
-  loadAirPlayMetadataConfig();
-  loadWebLogConfig();
-  loadGPIOConfig();
-  refreshOTAControls();
-  setInterval(loadInfo, 30000);
+Shell.get('/api/led/brightness').then(function(d){
+  if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
+
+/* ---- GPIO ---- */
+var gpioGroups={
+  'gpio-audio':[['i2s_sck','I2S MCLK'],['i2s_bck','I2S BCK'],['i2s_ws','I2S WS'],['i2s_do','I2S DOUT'],['i2s_gnd','I2S GND'],['i2s_vcc','I2S VCC']],
+  'gpio-dac':[['dac_i2c_sda','DAC I2C SDA'],['dac_i2c_scl','DAC I2C SCL'],['mute','静音'],['jack','插孔检测'],['spkfault','功放故障']],
+  'gpio-controls':[['led_status','状态灯'],['led_error','错误灯'],['led_rgb','RGB 灯'],['btn_play_pause','播放 / 暂停'],['btn_volume_up','音量加'],['btn_volume_down','音量减'],['btn_next','下一曲'],['btn_prev','上一曲']]
 };
-</script>
-</body>
-</html>
+var gpioFields=[],gpioDefaults={};
+Object.keys(gpioGroups).forEach(function(group){
+  gpioGroups[group].forEach(function(field){
+    gpioFields.push(field[0]);var box=Shell.el('label','gpio-field');
+    box.appendChild(Shell.el('span',null,field[1]));var input=Shell.el('input');
+    input.type='text';input.id=field[0];input.inputMode='numeric';box.appendChild(input);
+    $(group).appendChild(box);
+  });
+});
+function setGPIOField(id,value){var input=$(id);input.value=value==null?-1:value;
+  if(Object.prototype.hasOwnProperty.call(gpioDefaults,id))input.placeholder='默认 '+gpioDefaults[id];}
+async function loadGPIOConfig(){
+  try{var d=await Shell.get('/api/gpio/config');gpioDefaults=d.defaults||{};
+    gpioFields.forEach(function(id){setGPIOField(id,d.config&&d.config[id]);});}
+  catch(e){msg('gpio-msg','加载 GPIO 配置失败：'+e.message,'err');}
+}
+function restoreGPIODefaults(){gpioFields.forEach(function(id){setGPIOField(id,gpioDefaults[id]);});
+  msg('gpio-msg','已恢复表单默认值，保存后生效。','info');}
+async function saveGPIOConfig(){
+  var payload={};gpioFields.forEach(function(id){payload[id]=$(id).value.trim();});
+  if(!confirm('保存 GPIO 映射后设备会重启。继续吗？'))return;
+  try{var d=await Shell.post('/api/gpio/config',payload);
+    if(!d.success)throw new Error(d.error);msg('gpio-msg',d.message||'已保存，正在重启…','ok');
+    Shell.waitForRestart('GPIO 配置已保存；设备重启后页面会自动刷新。');}
+  catch(e){msg('gpio-msg','保存失败：'+e.message,'err');}
+}
+loadGPIOConfig();
+
+</script></body></html>

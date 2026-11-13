@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositorySyncContractTests(unittest.TestCase):
-    def test_upstream_v0_1_29_workflow_layout_is_preserved(self) -> None:
+    def test_upstream_v0_3_0_workflow_layout_is_preserved(self) -> None:
         workflows = ROOT / ".github" / "workflows"
 
         for name in ("build.yml", "ci.yml", "release.yml"):
@@ -40,7 +40,9 @@ class RepositorySyncContractTests(unittest.TestCase):
                 self.assertIn(endpoint, server)
 
         self.assertIn("SETTINGS_POWER_CYCLE_WIFI_RESET_THRESHOLD 5", settings)
-        self.assertIn('"audio/software_eq.c"', cmake)
+        self.assertIn('"audio/audio_eq.c"', cmake)
+        self.assertIn('"audio/audio_engine_v2.c"', cmake)
+        self.assertFalse((ROOT / "main/audio/software_eq.c").exists())
 
 
 if __name__ == "__main__":

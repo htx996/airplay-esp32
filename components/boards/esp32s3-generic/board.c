@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /**
  * @file board.c
  * @brief ESP32-S3 Generic board implementation
@@ -15,7 +18,9 @@ static const char TAG[] = "ESP32S3-Generic";
 
 static bool s_board_initialized = false;
 
-#if CONFIG_MUTE_GPIO >= 0
+// -1 disables the pin, and the runtime test that used to guard this came too
+// late: the shift below is a constant the compiler folds either way.
+#if defined(CONFIG_MUTE_GPIO) && CONFIG_MUTE_GPIO >= 0
 static esp_err_t init_mute_gpio(void) {
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << CONFIG_MUTE_GPIO),
@@ -59,7 +64,7 @@ esp_err_t iot_board_init(void) {
     return ESP_OK;
   }
 
-#if CONFIG_MUTE_GPIO >= 0
+#if defined(CONFIG_MUTE_GPIO) && CONFIG_MUTE_GPIO >= 0
   esp_err_t err = init_mute_gpio();
   if (err != ESP_OK) {
     return err;

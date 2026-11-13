@@ -13,30 +13,27 @@ class RuntimeControlContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.page = read("data/www/index.html")
+        cls.shell = read("data/www/shell.js")
         cls.log_source = read("main/network/log_stream.c")
         cls.log_header = read("main/network/log_stream.h")
         cls.server = read("main/network/web_server.c")
         cls.settings = read("main/settings.c")
         cls.settings_header = read("main/settings.h")
+        cls.audio_output = read("main/audio/audio_output.c")
         cls.led = read("main/led.c")
         cls.kconfig = read("main/Kconfig.projbuild")
         cls.s3_defaults = read("config/sdkconfig.defaults.esp32s3")
 
     def test_log_controls_and_api_are_present(self) -> None:
         for token in (
-            'id="web-log-enabled"',
-            'aria-label="日志记录"',
-            'id="log-viewer-btn"',
-            "打开日志查看器",
-            'id="web-log-msg"',
-            "function updateWebLogControls(enabled)",
-            "async function loadWebLogConfig()",
-            "async function applyWebLogChange(input)",
-            "function openLogViewer()",
-            "loadWebLogConfig();",
+            "var captureBtn=el('button',null,'记录：读取中')",
+            "function showCapture(enabled)",
+            "function loadCapture()",
+            "post('/api/logs',{enabled:!captureEnabled})",
+            "loadCapture();",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, self.page)
+                self.assertIn(token, self.shell)
 
         self.assertIn('.uri = "/api/logs"', self.server)
         self.assertIn(".method = HTTP_GET", self.server)
@@ -81,6 +78,7 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn(
             "s_capture_enabled = settings_web_log_enabled();", self.log_source
         )
+        self.assertNotIn("log_stream_set_enabled(true)", self.log_source)
 
         handler_start = self.server.index("static esp_err_t web_log_post_handler")
         handler_end = self.server.index("static esp_err_t led_brightness_get_handler")
@@ -89,28 +87,43 @@ class RuntimeControlContractTests(unittest.TestCase):
 
     def test_led_brightness_auto_save_is_serial_and_latest_wins(self) -> None:
         for token in (
-            "var ledBrightnessSaveTimer = 0;",
-            "var pendingLEDBrightness = null;",
-            "var ledBrightnessSaveInProgress = false;",
-            "function queueLEDBrightnessSave(value, immediate)",
-            "setTimeout(savePendingLEDBrightness, 300)",
+            "var ledBrightnessSaveTimer=0;",
+            "var pendingLEDBrightness=null;",
+            "var ledBrightnessSaveInProgress=false;",
+            "function queueLEDBrightnessSave(value,immediate)",
+            "setTimeout(savePendingLEDBrightness,300)",
             "async function savePendingLEDBrightness()",
-            "if (ledBrightnessSaveInProgress || pendingLEDBrightness === null)",
-            "pendingLEDBrightness = null;",
-            "ledBrightnessSaveInProgress = true;",
-            "ledBrightnessSaveInProgress = false;",
-            "if (pendingLEDBrightness !== null)",
+            "if(ledBrightnessSaveInProgress||pendingLEDBrightness===null)",
+            "pendingLEDBrightness=null;",
+            "ledBrightnessSaveInProgress=true;",
+            "ledBrightnessSaveInProgress=false;",
+            "if(pendingLEDBrightness!==null)",
             "LED 亮度已自动保存",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.page)
 
         self.assertIn(
-            'oninput="queueLEDBrightnessSave(this.value, false)"', self.page
+            "oninput='queueLEDBrightnessSave(this.value, false)'", self.page
         )
         self.assertIn(
-            'onchange="queueLEDBrightnessSave(this.value, true)"', self.page
+            "onchange='queueLEDBrightnessSave(this.value, true)'", self.page
         )
+
+    def test_custom_runtime_controls_survive_split_ui_migration(self) -> None:
+        for token in (
+            "id='airplay-metadata-enabled'",
+            "loadAirPlayMetadataConfig()",
+            "post('/api/airplay/metadata',{enabled:requested})",
+            "id='storage-file'",
+            "'/api/storage/update?reboot=0'",
+            "function startBothUpdates()",
+            "id='gpio-card'",
+            "function loadGPIOConfig()",
+            "post('/api/gpio/config',payload)",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, self.page)
 
     def test_led_default_and_runtime_update_are_preserved(self) -> None:
         self.assertIn("default 128", self.kconfig)
@@ -119,6 +132,35 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn("settings_set_led_brightness(brightness)", self.led)
         self.assertIn("s_brightness = brightness;", self.led)
         self.assertIn("render_state(s_current_state);", self.led)
+
+    def test_saved_i2s_gpio_configuration_drives_audio_output(self) -> None:
+        self.assertIn("settings_get_gpio_config(&gpio_cfg)", self.audio_output)
+        for field in (
+            "i2s_sck",
+            "i2s_bck",
+            "i2s_ws",
+            "i2s_do",
+            "i2s_gnd",
+            "i2s_vcc",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(f"gpio_cfg.{field}", self.audio_output)
+
+    def test_runtime_update_paths_reject_unsafe_inputs_and_recover_services(self) -> None:
+        self.assertIn("settings_gpio_i2s_config_valid", self.settings)
+        self.assertIn("GPIO_IS_VALID_OUTPUT_GPIO", self.settings)
+        self.assertIn("storage_image_has_valid_spiffs_magic", self.server)
+        self.assertIn("Invalid SPIFFS image", self.server)
+        self.assertIn("Storage image verification failed", self.server)
+
+        ota_start = self.server.index("static esp_err_t ota_update_handler")
+        ota_end = self.server.index("static esp_err_t storage_update_handler", ota_start)
+        ota_handler = self.server[ota_start:ota_end]
+        self.assertIn("rtsp_server_start()", ota_handler)
+
+        self.assertIn("var uploadComplete=false;", self.page)
+        self.assertIn("x.upload.onload=function(){uploadComplete=true;};", self.page)
+        self.assertIn("if(restarts&&uploadComplete)", self.page)
 
 
 if __name__ == "__main__":

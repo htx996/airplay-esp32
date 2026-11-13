@@ -48,7 +48,7 @@ class AirPlayMetadataContractTests(unittest.TestCase):
             "static esp_err_t airplay_metadata_post_handler", 1
         )[1].split("static esp_err_t gpio_config_get_handler", 1)[0]
 
-        self.assertIn('id="airplay-metadata-enabled"', page)
+        self.assertIn("id='airplay-metadata-enabled'", page)
         self.assertIn("async function loadAirPlayMetadataConfig()", page)
         self.assertIn("async function applyAirPlayMetadataChange(input)", page)
         self.assertIn('cJSON_AddBoolToObject(response, "restarting", false);', handler)

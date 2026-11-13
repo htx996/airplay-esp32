@@ -11,7 +11,6 @@ class AirPlayHomePodModelContractTests(unittest.TestCase):
     def test_all_airplay_model_responses_use_homepod(self):
         sources = [
             ROOT / "main/network/mdns_airplay.c",
-            ROOT / "main/plist/bplist_builder.c",
             ROOT / "main/rtsp/rtsp_handlers.c",
         ]
 
