@@ -37,6 +37,9 @@ typedef void *SemaphoreHandle_t;
 #define vSemaphoreDelete(m)     ((void)(m))
 
 #define SETTINGS_AMP_OUTPUTS 4
+#define SETTINGS_LEGACY_EQ_BANDS 15
+esp_err_t settings_get_legacy_eq_gains(
+    float gain[SETTINGS_LEGACY_EQ_BANDS]);
 esp_err_t settings_get_amp_gain(float gain[SETTINGS_AMP_OUTPUTS]);
 esp_err_t settings_set_amp_gain(const float gain[SETTINGS_AMP_OUTPUTS]);
 esp_err_t settings_get_amp_mute(uint8_t mute[SETTINGS_AMP_OUTPUTS]);

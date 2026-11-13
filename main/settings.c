@@ -25,6 +25,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_WIFI_SSID        "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD    "wifi_pass"
 #define NVS_KEY_DEVICE_NAME      "device_name"
+#define NVS_KEY_LEGACY_EQ_GAINS "eq_gains"
 #define NVS_KEY_LED_BRIGHTNESS   "led_bright"
 #define NVS_KEY_METADATA_ENABLED "metadata_en"
 #define NVS_KEY_WEB_LOG_ENABLED  "web_log_en"
@@ -984,6 +985,27 @@ esp_err_t settings_set_channel_mode(uint8_t mode) {
     ESP_LOGI(TAG, "Saved channel mode: %d", mode);
   } else {
     ESP_LOGE(TAG, "Failed to save channel mode: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+esp_err_t settings_get_legacy_eq_gains(
+    float gain_db[SETTINGS_LEGACY_EQ_BANDS]) {
+  if (!gain_db) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  size_t len = sizeof(float) * SETTINGS_LEGACY_EQ_BANDS;
+  err = nvs_get_blob(nvs, NVS_KEY_LEGACY_EQ_GAINS, gain_db, &len);
+  nvs_close(nvs);
+  if (err == ESP_OK && len != sizeof(float) * SETTINGS_LEGACY_EQ_BANDS) {
+    return ESP_ERR_INVALID_SIZE;
   }
   return err;
 }

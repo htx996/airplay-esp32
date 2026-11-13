@@ -359,6 +359,17 @@ esp_err_t settings_get_channel_trim(float trim_db[SETTINGS_CHANNELS]);
  */
 esp_err_t settings_set_channel_trim(const float trim_db[SETTINGS_CHANNELS]);
 
+// ---- Legacy v0.2.1 graphic EQ migration ----
+
+#define SETTINGS_LEGACY_EQ_BANDS 15
+
+/**
+ * Read the 15-band graphic EQ blob written by the custom v0.2.1 firmware.
+ * New firmware uses the software biquad file, so this is migration-only.
+ */
+esp_err_t settings_get_legacy_eq_gains(
+    float gain_db[SETTINGS_LEGACY_EQ_BANDS]);
+
 // ---- Primary amplifier wiring ----
 
 /**

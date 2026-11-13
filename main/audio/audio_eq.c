@@ -41,6 +41,12 @@
 static const uint32_t k_cached_rates[] = {44100, 48000};
 #define CACHED_RATES (sizeof(k_cached_rates) / sizeof(k_cached_rates[0]))
 
+static const float k_legacy_graphic_eq_hz[AUDIO_EQ_SLOTS] = {
+    20.0f,   31.5f,   50.0f,   80.0f,   125.0f,
+    200.0f,  315.0f,  500.0f,  800.0f,  1250.0f,
+    2000.0f, 3150.0f, 5000.0f, 8000.0f, 16000.0f,
+};
+
 /* Input gain changes (preamp, trim, mute) glide rather than step, like the
  * software volume in audio_output.c: ~5 ms time constant, snapped to the
  * target once within -100 dB of it. */
@@ -403,6 +409,20 @@ static void chains_default(void) {
   }
 }
 
+static void chains_apply_legacy_graphic_eq(
+    const float gains[SETTINGS_LEGACY_EQ_BANDS]) {
+  s_ganged = true;
+  for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
+    tas58xx_bq_t *bq = &s_model->chain[0][i];
+    tas58xx_bq_init_bypass(bq);
+    bq->type = TAS58XX_BQ_PEAKING_Q;
+    bq->freq_hz = k_legacy_graphic_eq_hz[i];
+    bq->q = 1.4f;
+    bq->gain_db = fminf(fmaxf(gains[i], -15.0f), 15.0f);
+    s_model->chain[1][i] = *bq;
+  }
+}
+
 /* Read and check the committed chains, without the mutex; NULL when there
  * are none to use. The caller frees the result. */
 static cfg_file_t *chains_read(void) {
@@ -510,16 +530,25 @@ esp_err_t audio_eq_init(void) {
     return err;
   }
   cfg_file_t *cfg = chains_read();
+  float legacy_gains[SETTINGS_LEGACY_EQ_BANDS];
+  bool migrated = cfg == NULL &&
+                  settings_get_legacy_eq_gains(legacy_gains) == ESP_OK;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   chains_default();
   if (cfg) {
     chains_apply(cfg);
     ESP_LOGI(TAG, "loaded %s", CFG_PATH);
+  } else if (migrated) {
+    chains_apply_legacy_graphic_eq(legacy_gains);
+    ESP_LOGI(TAG, "migrated v0.2.1 graphic EQ from NVS");
   }
   levels_load();
   redesign();
   xSemaphoreGive(s_mutex);
   free(cfg);
+  if (migrated && audio_eq_commit() != ESP_OK) {
+    ESP_LOGW(TAG, "could not persist migrated graphic EQ");
+  }
   return ESP_OK;
 }
 

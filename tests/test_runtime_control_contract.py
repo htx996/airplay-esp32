@@ -20,6 +20,7 @@ class RuntimeControlContractTests(unittest.TestCase):
         cls.settings = read("main/settings.c")
         cls.settings_header = read("main/settings.h")
         cls.audio_output = read("main/audio/audio_output.c")
+        cls.audio_eq = read("main/audio/audio_eq.c")
         cls.led = read("main/led.c")
         cls.kconfig = read("main/Kconfig.projbuild")
         cls.s3_defaults = read("config/sdkconfig.defaults.esp32s3")
@@ -177,6 +178,14 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn("ganged: true", self.page)
         self.assertIn("filters: buildGraphicEQFilters(gains)", self.page)
         self.assertIn("const eqFreqHz = [20,31.5,50,80,125,200,315,500,800,1250,2000,3150,5000,8000,16000]", self.page)
+
+    def test_v021_graphic_eq_values_migrate_once_to_v03_engine(self) -> None:
+        self.assertIn('NVS_KEY_LEGACY_EQ_GAINS "eq_gains"', self.settings)
+        self.assertIn("settings_get_legacy_eq_gains", self.settings)
+        self.assertIn("settings_get_legacy_eq_gains", self.settings_header)
+        self.assertIn("settings_get_legacy_eq_gains(legacy_gains)", self.audio_eq)
+        self.assertIn("chains_apply_legacy_graphic_eq(legacy_gains)", self.audio_eq)
+        self.assertIn("if (migrated && audio_eq_commit() != ESP_OK)", self.audio_eq)
 
 
 if __name__ == "__main__":

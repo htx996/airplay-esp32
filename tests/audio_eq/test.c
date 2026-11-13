@@ -49,6 +49,11 @@ void mock_log(const char *tag, const char *format, ...) {
 static float s_saved_gain[SETTINGS_AMP_OUTPUTS];
 static uint8_t s_saved_mute[SETTINGS_AMP_OUTPUTS];
 
+esp_err_t settings_get_legacy_eq_gains(
+    float gain[SETTINGS_LEGACY_EQ_BANDS]) {
+  (void)gain;
+  return ESP_ERR_NOT_FOUND;
+}
 esp_err_t settings_get_amp_gain(float gain[SETTINGS_AMP_OUTPUTS]) {
   memcpy(gain, s_saved_gain, sizeof(s_saved_gain));
   return ESP_OK;
