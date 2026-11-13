@@ -23,6 +23,7 @@ class RuntimeControlContractTests(unittest.TestCase):
         cls.led = read("main/led.c")
         cls.kconfig = read("main/Kconfig.projbuild")
         cls.s3_defaults = read("config/sdkconfig.defaults.esp32s3")
+        cls.platformio = read("platformio.ini")
 
     def test_log_controls_and_api_are_present(self) -> None:
         for token in (
@@ -163,6 +164,19 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn("request.upload.onload = function()", self.page)
         self.assertIn("uploadCompleted = true;", self.page)
         self.assertIn("uploadCompleted && options.allowDisconnectAfterUpload", self.page)
+
+    def test_restored_graphic_eq_uses_v03_software_biquad_api(self) -> None:
+        esp32s3_start = self.platformio.index("[env:esp32s3]")
+        esp32s3_end = self.platformio.index("[env:esp32s3-uac]", esp32s3_start)
+        esp32s3 = self.platformio[esp32s3_start:esp32s3_end]
+        self.assertIn("config/sdkconfig.defaults.software-eq", esp32s3)
+
+        self.assertNotIn("fetch('/api/eq'", self.page)
+        self.assertIn("fetch('/api/bq'", self.page)
+        self.assertIn("fetch('/api/bq/commit'", self.page)
+        self.assertIn("ganged: true", self.page)
+        self.assertIn("filters: buildGraphicEQFilters(gains)", self.page)
+        self.assertIn("const eqFreqHz = [20,31.5,50,80,125,200,315,500,800,1250,2000,3150,5000,8000,16000]", self.page)
 
 
 if __name__ == "__main__":

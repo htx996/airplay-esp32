@@ -1530,6 +1530,8 @@ select:disabled{
 <script>
 const eqBands = 15;
 const eqFreqs = [20,31.5,50,80,125,200,315,500,800,'1.25k','2k','3.15k','5k','8k','16k'];
+const eqFreqHz = [20,31.5,50,80,125,200,315,500,800,1250,2000,3150,5000,8000,16000];
+const eqFilterQ = 1.4;
 let eqGains = new Array(eqBands).fill(0);
 let eqDirty = false;
 
@@ -1621,20 +1623,41 @@ function updateEQSliders() {
 
 async function loadEQ() {
   try {
-    var resp = await fetch('/api/eq');
+    var resp = await fetch('/api/bq');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
     var data = await resp.json();
-    if (data.success && data.gains && data.gains.length === eqBands) {
-      eqGains = data.gains.map(function(value) {
+    var filters = data.success && data.amps && data.amps[0] &&
+      data.amps[0].channels && data.amps[0].channels[0];
+    if (data.slots === eqBands && filters && filters.length === eqBands) {
+      eqGains = filters.map(function(filter) {
+        var value = filter && filter.gain;
         return Math.max(-15, Math.min(15, Math.round(Number(value) || 0)));
       });
       updateEQSliders();
       markEQDirty(false);
+      return;
     }
+    throw new Error('均衡器数据格式不兼容');
   } catch (e) {
     if (location.protocol !== 'file:') {
       msg('eq-msg', '读取均衡器设置失败', 'err');
     }
   }
+}
+
+function buildGraphicEQFilters(gains) {
+  return eqFreqHz.map(function(freq, index) {
+    return {
+      type: 1,
+      sub: 0,
+      freq: freq,
+      q: eqFilterQ,
+      bw: 0,
+      gain: Number(gains[index]) || 0,
+      ripple: 0,
+      invert: false
+    };
+  });
 }
 
 async function loadOutputChannel() {
@@ -1686,13 +1709,23 @@ async function postEQ(gains, successText) {
   if (flat) flat.disabled = true;
 
   try {
-    var resp = await fetch('/api/eq', {
+    var resp = await fetch('/api/bq', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({gains: gains})
+      body: JSON.stringify({
+        dev: 0,
+        ch: 0,
+        ganged: true,
+        filters: buildGraphicEQFilters(gains)
+      })
     });
+    if (!resp.ok) throw new Error(await resp.text() || ('HTTP ' + resp.status));
     var data = await resp.json();
     if (data.success) {
+      var commitResp = await fetch('/api/bq/commit', {method: 'POST'});
+      if (!commitResp.ok) throw new Error(await commitResp.text() || '保存均衡器失败');
+      var commitData = await commitResp.json();
+      if (!commitData.success) throw new Error(commitData.error || '保存均衡器失败');
       markEQDirty(false);
       msg('eq-msg', successText, 'ok');
     } else {
