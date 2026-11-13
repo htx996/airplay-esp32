@@ -86,6 +86,7 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn("settings_set_web_log_enabled(requested)", handler)
 
     def test_led_brightness_auto_save_is_serial_and_latest_wins(self) -> None:
+        compact = "".join(self.page.split())
         for token in (
             "var ledBrightnessSaveTimer=0;",
             "var pendingLEDBrightness=null;",
@@ -101,26 +102,26 @@ class RuntimeControlContractTests(unittest.TestCase):
             "LED 亮度已自动保存",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, self.page)
+                self.assertIn("".join(token.split()), compact)
 
         self.assertIn(
-            "oninput='queueLEDBrightnessSave(this.value, false)'", self.page
+            'oninput="queueLEDBrightnessSave(this.value, false)"', self.page
         )
         self.assertIn(
-            "onchange='queueLEDBrightnessSave(this.value, true)'", self.page
+            'onchange="queueLEDBrightnessSave(this.value, true)"', self.page
         )
 
-    def test_custom_runtime_controls_survive_split_ui_migration(self) -> None:
+    def test_custom_runtime_controls_survive_restored_portal(self) -> None:
         for token in (
-            "id='airplay-metadata-enabled'",
+            'id="airplay-metadata-enabled"',
             "loadAirPlayMetadataConfig()",
-            "post('/api/airplay/metadata',{enabled:requested})",
-            "id='storage-file'",
+            "fetch('/api/airplay/metadata'",
+            'id="storage-file"',
             "'/api/storage/update?reboot=0'",
             "function startBothUpdates()",
-            "id='gpio-card'",
+            'id="gpio-card"',
             "function loadGPIOConfig()",
-            "post('/api/gpio/config',payload)",
+            "fetch('/api/gpio/config'",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, self.page)
@@ -158,9 +159,10 @@ class RuntimeControlContractTests(unittest.TestCase):
         ota_handler = self.server[ota_start:ota_end]
         self.assertIn("rtsp_server_start()", ota_handler)
 
-        self.assertIn("var uploadComplete=false;", self.page)
-        self.assertIn("x.upload.onload=function(){uploadComplete=true;};", self.page)
-        self.assertIn("if(restarts&&uploadComplete)", self.page)
+        self.assertIn("var uploadCompleted = false;", self.page)
+        self.assertIn("request.upload.onload = function()", self.page)
+        self.assertIn("uploadCompleted = true;", self.page)
+        self.assertIn("uploadCompleted && options.allowDisconnectAfterUpload", self.page)
 
 
 if __name__ == "__main__":

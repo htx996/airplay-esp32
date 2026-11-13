@@ -13,18 +13,20 @@ class WebCopyContractTests(unittest.TestCase):
         cls.css = (ROOT / "data/www/app.css").read_text(encoding="utf-8")
         cls.shell = (ROOT / "data/www/shell.js").read_text(encoding="utf-8")
 
-    def test_portal_uses_lightweight_split_pages(self) -> None:
-        self.assertIn("<link rel='stylesheet' href='/app.css'>", self.page)
-        self.assertIn("<script src='/shell.js'></script>", self.page)
+    def test_portal_preserves_the_custom_single_page_layout(self) -> None:
+        self.assertIn("<h1>AirPlay 配置中心</h1>", self.page)
+        self.assertIn("<h2>Wi‑Fi 配网</h2>", self.page)
+        self.assertIn("<h2>设备设置</h2>", self.page)
+        self.assertIn("<h2>均衡器</h2>", self.page)
         self.assertTrue((ROOT / "data/www/bq.html").is_file())
         self.assertFalse((ROOT / "data/www/eq.html").exists())
-        self.assertLess(len(self.page.encode("utf-8")), 40000)
+        self.assertLess(len(self.page.encode("utf-8")), 100000)
         self.assertLess(len(self.css.encode("utf-8")), 10000)
 
     def test_cards_are_solid_rounded_and_have_no_glass_filters(self) -> None:
-        self.assertIn("background:#0b1220", self.css)
-        self.assertIn(".card{background:#111a2b;border-radius:18px", self.css)
-        self.assertIn("border:1px solid #263550", self.css)
+        self.assertIn("background:var(--bg)", self.page)
+        self.assertIn("border-radius:var(--section-radius)", self.page)
+        self.assertIn("border:1px solid var(--line)", self.page)
         for text in (self.page, self.network, self.css, self.shell):
             self.assertNotIn("backdrop-filter", text)
             self.assertNotIn("filter:blur(", text)
@@ -33,8 +35,8 @@ class WebCopyContractTests(unittest.TestCase):
     def test_custom_controls_are_visible_in_the_new_layout(self) -> None:
         for token in (
             "音频元数据",
-            "固件与网页资源",
-            "安装两项并重启一次",
+            "OTA 升级",
+            "同时升级两个固件",
             "GPIO 配置",
             "LED 亮度已自动保存",
         ):
@@ -50,8 +52,8 @@ class WebCopyContractTests(unittest.TestCase):
         for text in (self.page, self.network):
             self.assertNotIn("url(http", text)
             self.assertNotIn("https://", text)
-        self.assertIn("@media (max-width:759px)", self.css)
-        self.assertIn("grid-template-columns:1fr", self.css)
+        self.assertIn("@media (max-width:640px)", self.page)
+        self.assertIn(".top-grid{grid-template-columns:1fr}", self.page)
 
 
 if __name__ == "__main__":

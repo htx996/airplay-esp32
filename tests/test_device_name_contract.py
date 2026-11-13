@@ -97,8 +97,9 @@ class DeviceNameContractTests(unittest.TestCase):
 
     def test_web_form_displays_current_name_as_input_value(self):
         page = (ROOT / "data/www/index.html").read_text(encoding="utf-8")
-        self.assertIn("$('dev-name').value=i.device_name||'';", page)
-        self.assertNotIn("$('dev-name').placeholder=i.device_name", page)
+        self.assertIn("var nameInput = document.getElementById('dev-name');", page)
+        self.assertIn("nameInput.value = currentName;", page)
+        self.assertNotIn("nameInput.placeholder = currentName", page)
 
 
 if __name__ == "__main__":
