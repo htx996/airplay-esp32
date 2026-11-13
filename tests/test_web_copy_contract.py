@@ -9,6 +9,7 @@ class WebCopyContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.page = (ROOT / "data/www/index.html").read_text(encoding="utf-8")
+        cls.eq_page = (ROOT / "data/www/eq.html").read_text(encoding="utf-8")
         cls.web_server = (ROOT / "main/network/web_server.c").read_text(
             encoding="utf-8"
         )
@@ -65,104 +66,80 @@ class WebCopyContractTests(unittest.TestCase):
         self.assertNotIn("speedtest_", self.web_server)
         self.assertFalse((ROOT / "data/www/speedtest.html").exists())
 
-    def test_prismatic_liquid_glass_tokens_are_preserved(self) -> None:
+    def test_portal_uses_lightweight_rounded_section_frames(self) -> None:
         expected_tokens = (
-            "--motion-spring:cubic-bezier(.34,1.56,.64,1)",
-            "--surface-pop-duration:.40s",
-            "--control-pop-duration:.40s",
-            "--lift-card:scale(1.02)",
-            "--lift-control:scale(1.012)",
-            "--panel-depth-light:rgba(255,255,255,0.72)",
-            "--panel-depth-dark:rgba(8,18,42,0.84)",
-            "z-index:10",
+            "--bg:#090f1a",
+            "background:var(--bg)",
+            "background:transparent",
+            "--section-radius:14px",
+            "border:1px solid var(--line)",
+            "border-radius:var(--section-radius)",
+            ".layout{\n  display:block",
         )
         for token in expected_tokens:
             with self.subTest(token=token):
                 self.assertIn(token, self.page)
 
-        self.assertNotIn("backdrop-filter:", self.page)
-        self.assertNotIn("filter:blur(", self.page)
-        self.assertNotIn("translateY(-6px)", self.page)
-        self.assertNotIn("background-attachment:fixed", self.page)
-        self.assertNotIn("animation:pulse", self.page)
-        self.assertNotIn(
-            "transform var(--surface-pop-duration) var(--motion-spring),\n"
-            "    box-shadow",
-            self.page,
+        forbidden_tokens = (
+            "backdrop-filter:",
+            "filter:blur(",
+            "radial-gradient(",
+            "--glass-",
+            "--panel-depth-",
+            "clip-path:",
+            "body::before",
+            "body::after",
         )
-
-    def test_large_cards_match_the_reference_spring_feedback(self) -> None:
-        expected_tokens = (
-            "transform var(--surface-pop-duration) var(--motion-spring)",
-            "filter var(--surface-pop-duration) ease",
-            "box-shadow var(--surface-pop-duration) ease",
-            "filter:brightness(1.1)",
-            "0 20px 40px rgba(0,0,0,0.40)",
-            "filter:brightness(.98)",
-            "0 20px 40px rgba(10,20,40,0.15)",
-        )
-        for token in expected_tokens:
+        for token in forbidden_tokens:
             with self.subTest(token=token):
-                self.assertIn(token, self.page)
-        self.assertNotIn("@keyframes card-pop-out", self.page)
-        self.assertNotIn("@keyframes card-shadow-pop", self.page)
+                self.assertNotIn(token, self.page)
+                self.assertNotIn(token, self.eq_page)
 
-    def test_glass_backdrop_layers_are_clipped_to_every_corner(self) -> None:
-        self.assertIn(".hero{--glass-radius:28px}", self.page)
-        self.assertIn(".card{--glass-radius:24px}", self.page)
         self.assertIn(
-            "-webkit-clip-path:inset(0 round var(--glass-radius))",
-            self.page,
+            ".card{background:transparent;border-radius:14px",
+            self.eq_page,
         )
-        self.assertIn("clip-path:inset(0 round var(--glass-radius))", self.page)
-        self.assertIn("background-clip:padding-box", self.page)
-        self.assertNotIn("will-change:transform", self.page)
+        self.assertIn("border:1px solid #30415d", self.eq_page)
+        self.assertIn("body{font-family:-apple-system,system-ui,sans-serif;background:#101827", self.eq_page)
+        self.assertIn(".eq-scroll{display:flex;max-width:100%;overflow-x:auto", self.eq_page)
+        self.assertEqual(self.eq_page.count("class='eq-scroll'"), 3)
+        self.assertLess(len(self.page.encode("utf-8")), 82000)
 
-    def test_liquid_glass_interactions_have_accessible_fallbacks(self) -> None:
-        self.assertIn("@media (hover:hover) and (pointer:fine)", self.page)
+    def test_large_surfaces_have_no_glow_or_motion_effects(self) -> None:
+        for selector in (".hero", ".card"):
+            with self.subTest(selector=selector):
+                block = self.css_block(selector)
+                self.assertNotIn("box-shadow", block)
+                self.assertNotIn("filter:", block)
+                self.assertNotIn("transition:", block)
+
+        self.assertNotIn(".hero:hover", self.page)
+        self.assertNotIn(".card:hover", self.page)
+        self.assertNotIn("z-index:10", self.page)
         self.assertIn("@media (prefers-reduced-motion:reduce)", self.page)
         self.assertIn(":focus-visible", self.page)
         self.assertIn(":not(:disabled):active", self.page)
 
-    def test_led_brightness_range_keeps_spring_motion(self) -> None:
-        expected_tokens = (
-            "--range-hover-scale:1.10",
-            "--range-thumb-hover-scale:1.65",
-            "--range-thumb-active-scale:1.85",
-            "transform:scale(var(--range-hover-scale))",
-            "transform:scale(var(--range-thumb-hover-scale))",
-            "transform:scale(var(--range-thumb-active-scale))",
-            "input[type=range]:focus-visible",
-            ".brightness-slider:not(:disabled):hover::-webkit-slider-thumb{",
-            ".brightness-slider:not(:disabled):hover::-moz-range-thumb{",
-            ".brightness-slider:not(:disabled):active::-webkit-slider-thumb{",
-            ".brightness-slider:not(:disabled):active::-moz-range-thumb{",
-            ".brightness-slider:focus-visible::-webkit-slider-thumb{",
-            ".brightness-slider:focus-visible::-moz-range-thumb{",
-            "0 0 16px 5px rgba(50,197,255,0.46)",
-            "0 0 20px 7px rgba(50,197,255,0.54)",
-        )
-        for token in expected_tokens:
-            with self.subTest(token=token):
-                self.assertIn(token, self.page)
+    def test_portal_has_no_decorative_horizontal_divider_lines(self) -> None:
+        self.assertNotIn("border-top:1px solid var(--line)", self.page)
+        self.assertNotIn("border-bottom:1px solid var(--line)", self.page)
 
-        self.assertNotIn("slider.style.setProperty('--val'", self.page)
-        self.assertNotIn(
-            ".brightness-slider:not(:disabled):hover::-webkit-slider-thumb,\n  .brightness-slider:not(:disabled):hover::-moz-range-thumb",
-            self.page,
-        )
+    def test_led_brightness_range_keeps_lightweight_native_feedback(self) -> None:
+        self.assertIn("input[type=range]:focus-visible", self.page)
+        self.assertNotIn(".brightness-slider:not(:disabled):hover", self.page)
+        self.assertNotIn("--range-hover-scale", self.page)
+        self.assertNotIn("--range-thumb-hover-scale", self.page)
+        self.assertNotIn("--range-thumb-active-scale", self.page)
+
         for selector in (
-            ".brightness-slider:not(:disabled):hover::-webkit-slider-thumb",
-            ".brightness-slider:not(:disabled):hover::-moz-range-thumb",
-            ".brightness-slider:not(:disabled):active::-webkit-slider-thumb",
-            ".brightness-slider:not(:disabled):active::-moz-range-thumb",
+            ".brightness-slider::-webkit-slider-thumb",
+            ".brightness-slider::-moz-range-thumb",
         ):
             with self.subTest(selector=selector):
                 block = self.css_block(selector)
-                self.assertIn("rgba(50,197,255", block)
-                self.assertNotIn("rgba(255,91,189", block)
-                self.assertNotIn("#ff78c1", block)
-                self.assertNotIn("#ff9bd2", block)
+                self.assertIn("background:var(--brightness-accent)", block)
+                self.assertNotIn("box-shadow", block)
+                self.assertNotIn("filter:", block)
 
     def test_led_brightness_range_uses_custom_safari_track(self) -> None:
         slider = self.css_block(".brightness-slider")
@@ -197,31 +174,18 @@ class WebCopyContractTests(unittest.TestCase):
             self.page,
         )
 
-    def test_range_focus_uses_thumb_glow_without_rectangular_outline(self) -> None:
+    def test_range_focus_uses_a_simple_accessible_outline(self) -> None:
         range_focus_plain = self.css_block("input[type=range]:focus")
         self.assertIn("outline:none", range_focus_plain)
         self.assertIn("box-shadow:none", range_focus_plain)
         self.assertIn("border-color:transparent", range_focus_plain)
-        self.assertIn("transform:scale(1)", range_focus_plain)
 
         range_focus = self.css_block("input[type=range]:focus-visible")
-        self.assertIn("outline:none", range_focus)
-        self.assertIn("outline-offset:0", range_focus)
-        self.assertIn("box-shadow:none", range_focus)
-        self.assertNotIn("outline:3px", range_focus)
-        self.assertNotIn("outline-offset:4px", range_focus)
+        self.assertIn("outline:2px solid var(--system-blue)", range_focus)
+        self.assertIn("outline-offset:2px", range_focus)
+        self.assertNotIn("box-shadow", range_focus)
 
-        expected_tokens = (
-            ".brightness-slider:focus-visible::-webkit-slider-thumb{",
-            ".brightness-slider:focus-visible::-moz-range-thumb{",
-            ".eq-band input[type=range]:focus-visible::-webkit-slider-thumb{",
-            ".eq-band input[type=range]:focus-visible::-moz-range-thumb{",
-        )
-        for token in expected_tokens:
-            with self.subTest(token=token):
-                self.assertIn(token, self.page)
-
-    def test_eq_range_uses_native_vertical_neon_contract(self) -> None:
+    def test_eq_range_uses_lightweight_native_vertical_controls(self) -> None:
         expected_tokens = (
             "writing-mode:vertical-lr",
             "direction:rtl",
@@ -231,7 +195,6 @@ class WebCopyContractTests(unittest.TestCase):
             "width:18px",
             "height:18px",
             "border:2px solid rgba(255,255,255,0.82)",
-            "box-shadow:0 0 14px rgba(255,91,189,0.52)",
             ".eq-band input[type=range]::-webkit-slider-runnable-track",
             ".eq-band input[type=range]::-moz-range-track",
             ".eq-band input[type=range]::-webkit-slider-thumb",
@@ -244,40 +207,19 @@ class WebCopyContractTests(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertIn(token, self.page)
 
+        for selector in (
+            ".eq-band input[type=range]::-webkit-slider-thumb",
+            ".eq-band input[type=range]::-moz-range-thumb",
+        ):
+            with self.subTest(selector=selector):
+                block = self.css_block(selector)
+                self.assertNotIn("box-shadow", block)
+                self.assertNotIn("filter:", block)
+
         self.assertNotIn("transform:rotate(-90deg)", self.page)
-
-    def test_eq_range_and_thumb_pop_independently(self) -> None:
-        expected_tokens = (
-            "--eq-range-hover-scale:1.08",
-            "--eq-range-active-scale:1.10",
-            "--eq-thumb-hover-scale:1.45",
-            "--eq-thumb-active-scale:1.58",
-            "transform:scale(var(--eq-range-hover-scale))",
-            "transform:scale(var(--eq-range-active-scale))",
-            "transform:scale(var(--eq-thumb-hover-scale))",
-            "transform:scale(var(--eq-thumb-active-scale))",
-            "transition:transform .42s var(--motion-spring)",
-            "transition:transform .34s var(--motion-spring)",
-            ".eq-band:has(input[type=range]:hover)",
-            ".eq-band input[type=range]:not(:disabled):hover::-webkit-slider-thumb{",
-            ".eq-band input[type=range]:not(:disabled):hover::-moz-range-thumb{",
-            "0 0 16px 5px rgba(255,91,189,0.46)",
-            "0 0 20px 7px rgba(255,91,189,0.54)",
-        )
-        for token in expected_tokens:
-            with self.subTest(token=token):
-                self.assertIn(token, self.page)
-
-        self.assertNotIn("--eq-pop-scale", self.page)
-        self.assertNotIn("--eq-drag-scale", self.page)
-        self.assertNotRegex(
-            self.page,
-            r"\.eq-band\{[^}]*transform:",
-        )
-        self.assertNotRegex(
-            self.page,
-            r"\.eq-band input\[type=range\]::-(?:webkit-slider-runnable-track|moz-range-track)\{[^}]*box-shadow:",
-        )
+        self.assertNotIn(".eq-band:has(", self.page)
+        self.assertNotIn("--eq-range-hover-scale", self.page)
+        self.assertNotIn("--eq-thumb-hover-scale", self.page)
 
     def test_portal_stays_offline_and_layout_contract_stays_intact(self) -> None:
         self.assertNotIn("<link ", self.page)

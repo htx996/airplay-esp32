@@ -7,6 +7,7 @@
  */
 
 #include "log_stream.h"
+#include "settings.h"
 #include "spiram_task.h"
 
 #include "esp_heap_caps.h"
@@ -24,7 +25,6 @@
 #define LOG_RING_SIZE 8192
 #define LOG_RING_MASK (LOG_RING_SIZE - 1)
 
-#define MAX_WS_CLIENTS        3
 #define BROADCAST_TASK_STACK  4096
 #define BROADCAST_INTERVAL_MS 200
 #define MAX_SEND_CHUNK        2048
@@ -35,9 +35,6 @@ static volatile size_t s_tail; /* next read position   */
 static SemaphoreHandle_t s_mutex;
 
 static httpd_handle_t s_server;
-static int s_clients[MAX_WS_CLIENTS];
-static int s_client_count;
-static SemaphoreHandle_t s_client_mutex;
 
 static vprintf_like_t s_orig_vprintf;
 static volatile bool s_capture_enabled;
@@ -108,86 +105,39 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
   return ret;
 }
 
-/* ------------------------------------------------------------------ */
-/*  WebSocket handler                                                  */
-/* ------------------------------------------------------------------ */
-
-static bool client_registered_locked(int fd) {
-  for (int i = 0; i < s_client_count; i++) {
-    if (s_clients[i] == fd) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static void remove_client_fd(int fd) {
-  if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
-    return;
-  }
-
-  for (int i = 0; i < s_client_count; i++) {
-    if (s_clients[i] == fd) {
-      s_clients[i] = s_clients[s_client_count - 1];
-      s_client_count--;
-      break;
-    }
-  }
-  xSemaphoreGive(s_client_mutex);
-}
-
 static esp_err_t ws_log_handler(httpd_req_t *req) {
   if (req->method == HTTP_GET) {
-    /* Handshake — register this socket. */
-    int fd = httpd_req_to_sockfd(req);
-    if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-      if (client_registered_locked(fd)) {
-        xSemaphoreGive(s_client_mutex);
-        return ESP_OK;
-      } else if (s_client_count < MAX_WS_CLIENTS) {
-        s_clients[s_client_count++] = fd;
-        int total = s_client_count;
-        xSemaphoreGive(s_client_mutex);
-        ESP_LOGI("log_stream", "WebSocket client connected (fd=%d, total=%d)",
-                 fd, total);
-      } else {
-        xSemaphoreGive(s_client_mutex);
-        ESP_LOGW("log_stream", "Max WebSocket clients reached, rejecting fd=%d",
-                 fd);
-        return ESP_FAIL;
-      }
-    } else {
-      ESP_LOGW("log_stream", "Client mutex timeout, rejecting fd=%d", fd);
-      return ESP_FAIL;
+    // The browser reconnects automatically after a device or Wi-Fi restart.
+    // Restore capture here so that reconnecting to /ws/logs is sufficient;
+    // the page must not depend on a separate API toggle surviving reboot.
+    esp_err_t capture_err = log_stream_set_enabled(true);
+    if (capture_err != ESP_OK) {
+      ESP_LOGW("log_stream", "Could not enable capture on reconnect: %s",
+               esp_err_to_name(capture_err));
     }
+
+    ESP_LOGI("log_stream", "WebSocket client connected (fd=%d)",
+             httpd_req_to_sockfd(req));
     return ESP_OK;
   }
 
   /* Drain browser frames fully so the next masked frame starts aligned. */
-  int fd = httpd_req_to_sockfd(req);
   httpd_ws_frame_t frame = {0};
   esp_err_t err = httpd_ws_recv_frame(req, &frame, 0);
   if (err != ESP_OK) {
-    remove_client_fd(fd);
     return ESP_OK;
   }
 
   if (frame.len > 0) {
     uint8_t payload[128];
     if (frame.len > sizeof(payload)) {
-      remove_client_fd(fd);
       return ESP_FAIL;
     }
     frame.payload = payload;
     err = httpd_ws_recv_frame(req, &frame, sizeof(payload));
     if (err != ESP_OK) {
-      remove_client_fd(fd);
       return ESP_OK;
     }
-  }
-
-  if (frame.type == HTTPD_WS_TYPE_CLOSE) {
-    remove_client_fd(fd);
   }
   return ESP_OK;
 }
@@ -199,7 +149,6 @@ static esp_err_t ws_log_handler(httpd_req_t *req) {
 static void broadcast_task(void *arg) {
   (void)arg;
   char buf[MAX_SEND_CHUNK];
-  int clients[MAX_WS_CLIENTS];
 
   while (1) {
     vTaskDelay(pdMS_TO_TICKS(s_capture_enabled ? BROADCAST_INTERVAL_MS : 1000));
@@ -207,13 +156,24 @@ static void broadcast_task(void *arg) {
       continue;
     }
 
-    int client_count = 0;
-    if (xSemaphoreTake(s_client_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-      client_count = s_client_count;
-      memcpy(clients, s_clients, (size_t)client_count * sizeof(clients[0]));
-      xSemaphoreGive(s_client_mutex);
+    /* Discover active sessions on every pass. Socket descriptors are reused by
+     * lwIP, so retaining them after a disconnect can alias a later HTTP
+     * request or a new WebSocket connection. */
+    int clients[CONFIG_LWIP_MAX_SOCKETS];
+    size_t client_count = CONFIG_LWIP_MAX_SOCKETS;
+    if (httpd_get_client_list(s_server, &client_count, clients) != ESP_OK) {
+      continue;
     }
-    if (client_count == 0) {
+
+    bool has_websocket = false;
+    for (size_t i = 0; i < client_count; i++) {
+      if (httpd_ws_get_fd_info(s_server, clients[i]) ==
+          HTTPD_WS_CLIENT_WEBSOCKET) {
+        has_websocket = true;
+        break;
+      }
+    }
+    if (!has_websocket) {
       continue;
     }
 
@@ -235,17 +195,13 @@ static void broadcast_task(void *arg) {
         .len = len,
     };
 
-    for (int i = 0; i < client_count; i++) {
+    for (size_t i = 0; i < client_count; i++) {
       if (!s_capture_enabled) {
         break;
       }
       int fd = clients[i];
-      esp_err_t err = ESP_ERR_INVALID_STATE;
       if (httpd_ws_get_fd_info(s_server, fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
-        err = httpd_ws_send_data(s_server, fd, &frame);
-      }
-      if (err != ESP_OK) {
-        remove_client_fd(fd);
+        (void)httpd_ws_send_data(s_server, fd, &frame);
       }
     }
   }
@@ -272,13 +228,7 @@ esp_err_t log_stream_init(void) {
   }
 
   s_head = s_tail = 0;
-  s_client_count = 0;
-  s_capture_enabled = false;
-
-  s_client_mutex = xSemaphoreCreateMutex();
-  if (!s_client_mutex) {
-    return ESP_ERR_NO_MEM;
-  }
+  s_capture_enabled = settings_web_log_enabled();
 
   /* Hook into esp_log — keep the original so UART output continues. */
   s_orig_vprintf = esp_log_set_vprintf(log_vprintf_hook);
@@ -289,6 +239,9 @@ esp_err_t log_stream_init(void) {
 esp_err_t log_stream_set_enabled(bool enabled) {
   if (!s_mutex) {
     return ESP_ERR_INVALID_STATE;
+  }
+  if (enabled == s_capture_enabled) {
+    return ESP_OK;
   }
 
   bool previous = s_capture_enabled;

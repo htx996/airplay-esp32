@@ -1,9 +1,11 @@
 #include <errno.h>
+#include <inttypes.h>
 #include <netinet/in.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -12,17 +14,19 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "audio_crypto.h"
 #include "network/socket_utils.h"
 
-#define RTP_HEADER_SIZE          12
-#define AUDIO_RECV_STACK_SIZE    12288
-#define AUDIO_CTRL_STACK_SIZE    4096
-#define RESEND_WINDOW_BITS       AUDIO_RESEND_WINDOW_BITS
-#define RESEND_RETRY_INTERVAL_US 50000
-#define RESEND_ERROR_BACKOFF_US  300000 // Backoff after sendto failure
-#define MAX_RESEND_GAP           RESEND_WINDOW_BITS
+#define RTP_HEADER_SIZE         12
+#define AUDIO_RECV_STACK_SIZE   12288
+#define AUDIO_CTRL_STACK_SIZE   4096
+#define RESEND_ERROR_BACKOFF_US 300000 // Backoff after sendto failure
+#define RESEND_MAX_REQUESTS     16
+#define RESEND_REPORT_US        1000000
+#define AUDIO_DIAG_INTERVAL_US  30000000LL
 
 #if CONFIG_FREERTOS_UNICORE
 #define AUDIO_TASK_CORE 0
@@ -83,129 +87,6 @@ static const uint8_t *parse_rtp(const uint8_t *packet, size_t len,
   return packet + header_len;
 }
 
-static bool resend_mask_empty(const audio_receiver_state_t *state) {
-  for (size_t i = 0; i < AUDIO_RESEND_WINDOW_WORDS; i++) {
-    if (state->resend_missing_mask[i] != 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static bool resend_bit_is_set(const audio_receiver_state_t *state,
-                              uint16_t offset) {
-  size_t word = offset / 64;
-  uint16_t bit = offset % 64;
-  return (state->resend_missing_mask[word] & (1ULL << bit)) != 0;
-}
-
-static void resend_bit_set(audio_receiver_state_t *state, uint16_t offset) {
-  size_t word = offset / 64;
-  uint16_t bit = offset % 64;
-  state->resend_missing_mask[word] |= 1ULL << bit;
-}
-
-static void resend_bit_clear(audio_receiver_state_t *state, uint16_t offset) {
-  size_t word = offset / 64;
-  uint16_t bit = offset % 64;
-  state->resend_missing_mask[word] &= ~(1ULL << bit);
-}
-
-static void resend_set_range(audio_receiver_state_t *state, uint16_t offset,
-                             uint16_t count) {
-  for (uint16_t i = 0; i < count; i++) {
-    resend_bit_set(state, (uint16_t)(offset + i));
-  }
-}
-
-static void resend_shift_right_one(audio_receiver_state_t *state) {
-  for (size_t i = 0; i < AUDIO_RESEND_WINDOW_WORDS; i++) {
-    uint64_t carry = (i + 1 < AUDIO_RESEND_WINDOW_WORDS)
-                         ? (state->resend_missing_mask[i + 1] & 1ULL) << 63
-                         : 0;
-    state->resend_missing_mask[i] =
-        (state->resend_missing_mask[i] >> 1) | carry;
-  }
-}
-
-static void resend_slide_window(audio_receiver_state_t *state) {
-  while (!resend_mask_empty(state) && !resend_bit_is_set(state, 0)) {
-    resend_shift_right_one(state);
-    state->resend_window_first++;
-  }
-
-  if (resend_mask_empty(state)) {
-    state->resend_last_request_time_us = 0;
-  }
-}
-
-static bool resend_mark_received(audio_receiver_state_t *state, uint16_t seq) {
-  if (resend_mask_empty(state)) {
-    return false;
-  }
-
-  uint16_t offset = (uint16_t)(seq - state->resend_window_first);
-  if (offset >= RESEND_WINDOW_BITS) {
-    return false;
-  }
-
-  if (!resend_bit_is_set(state, offset)) {
-    return false;
-  }
-
-  resend_bit_clear(state, offset);
-  resend_slide_window(state);
-  return true;
-}
-
-static void resend_track_missing(audio_receiver_state_t *state,
-                                 uint16_t first_seq, uint16_t count) {
-  if (count == 0 || count > MAX_RESEND_GAP) {
-    return;
-  }
-
-  if (resend_mask_empty(state)) {
-    state->resend_window_first = first_seq;
-    memset(state->resend_missing_mask, 0, sizeof(state->resend_missing_mask));
-    resend_set_range(state, 0, count);
-    return;
-  }
-
-  uint16_t offset = (uint16_t)(first_seq - state->resend_window_first);
-  if (offset >= RESEND_WINDOW_BITS || offset + count > RESEND_WINDOW_BITS) {
-    // A newer gap is outside the recovery window; prefer the newest packets,
-    // whose playout deadlines are still reachable.
-    state->resend_window_first = first_seq;
-    memset(state->resend_missing_mask, 0, sizeof(state->resend_missing_mask));
-    resend_set_range(state, 0, count);
-    return;
-  }
-
-  resend_set_range(state, offset, count);
-}
-
-static bool resend_next_range(const audio_receiver_state_t *state,
-                              uint16_t *first_seq, uint16_t *count) {
-  if (resend_mask_empty(state) || !first_seq || !count) {
-    return false;
-  }
-
-  uint16_t offset = 0;
-  while (offset < RESEND_WINDOW_BITS && !resend_bit_is_set(state, offset)) {
-    offset++;
-  }
-
-  uint16_t range_count = 0;
-  while (offset + range_count < RESEND_WINDOW_BITS &&
-         resend_bit_is_set(state, (uint16_t)(offset + range_count))) {
-    range_count++;
-  }
-
-  *first_seq = (uint16_t)(state->resend_window_first + offset);
-  *count = range_count;
-  return range_count > 0;
-}
-
 /* Send an AirTunes retransmission request for missing sequence numbers.
    AirPlay 1 docs describe this as an RTP header without SSRC; in practice
    (and in Shairport) the RTP timestamp word is split into first_seq/count:
@@ -247,68 +128,84 @@ static bool send_resend_request(audio_receiver_state_t *state,
   }
 }
 
-static void resend_request_range(audio_receiver_state_t *state,
-                                 uint16_t first_seq, uint16_t count) {
-  if (send_resend_request(state, first_seq, count)) {
-    state->resend_last_request_time_us = esp_timer_get_time();
-  }
-}
-
-static void resend_retry_if_due(audio_receiver_state_t *state) {
-  uint16_t first_seq = 0;
-  uint16_t count = 0;
-  if (!resend_next_range(state, &first_seq, &count)) {
+static void resend_sync(audio_receiver_state_t *state) {
+  uint32_t generation =
+      __atomic_load_n(&state->resend_generation, __ATOMIC_ACQUIRE);
+  if (generation == state->resend_generation_seen &&
+      state->resend.rtp_step != 0) {
     return;
   }
 
-  int64_t now = esp_timer_get_time();
-  if (state->resend_last_request_time_us == 0 ||
-      (now - state->resend_last_request_time_us) >= RESEND_RETRY_INTERVAL_US) {
-    resend_request_range(state, first_seq, count);
+  uint32_t step = state->timing.nominal_frame_samples;
+  if (step == 0) {
+    step = AAC_FRAMES_PER_PACKET;
   }
+  rtp_resend_reset(&state->resend, step);
+  state->resend_generation_seen = generation;
+  state->resend_report_us = 0;
+  state->resend_queue_max = 0;
+  state->resend_rejected = 0;
 }
 
-static bool track_regular_rtp_sequence(audio_receiver_state_t *state,
-                                       uint16_t seq) {
-  if (!state->rtp_sequence_valid) {
-    state->rtp_sequence_valid = true;
-    state->stats.last_seq = seq;
-    return true;
+/* Once a second while packets go astray, report what became of them.
+ * queue_max is the most data still waiting on the socket after a read. */
+static void resend_report(audio_receiver_state_t *state, int64_t now) {
+  if (state->resend_report_us == 0) {
+    state->resend_report_us = now;
+    return;
+  }
+  if (now - state->resend_report_us < RESEND_REPORT_US) {
+    return;
   }
 
-  uint16_t expected_seq = (uint16_t)(state->stats.last_seq + 1);
-  int16_t delta = (int16_t)(seq - expected_seq);
-  if (delta == 0) {
-    state->stats.last_seq = seq;
-    return true;
+  const rtp_resend_counts_t *counts = &state->resend.counts;
+  uint32_t events = counts->skipped + counts->resent + counts->late +
+                    counts->expired + counts->unwanted + state->resend_rejected;
+  if (events != 0) {
+    ESP_LOGI(TAG,
+             "loss: rx=%" PRIu32 " skipped=%" PRIu32 " resent=%" PRIu32
+             " late=%" PRIu32 " expired=%" PRIu32 " unwanted=%" PRIu32
+             " asked=%" PRIu32 " in %" PRIu32 " open=%" PRIu32
+             " queue_max=%" PRIu32 " B rejected=%" PRIu32,
+             counts->received, counts->skipped, counts->resent, counts->late,
+             counts->expired, counts->unwanted, counts->asked, counts->requests,
+             rtp_resend_outstanding(&state->resend), state->resend_queue_max,
+             state->resend_rejected);
   }
 
-  if (delta > 0) {
-    uint16_t gap = (uint16_t)delta;
-    state->stats.packets_dropped += gap;
-    if (gap <= MAX_RESEND_GAP) {
-      resend_track_missing(state, expected_seq, gap);
-      resend_request_range(state, expected_seq, gap);
-    } else {
-      uint16_t recent_first = (uint16_t)(seq - MAX_RESEND_GAP);
-      resend_track_missing(state, recent_first, MAX_RESEND_GAP);
-      resend_request_range(state, recent_first, MAX_RESEND_GAP);
-      ESP_LOGD(TAG,
-               "RTP gap exceeds resend window: seq=%u expected=%u gap=%u, "
-               "keeping latest %u packets from seq=%u",
-               seq, expected_seq, gap, MAX_RESEND_GAP, recent_first);
+  memset(&state->resend.counts, 0, sizeof(state->resend.counts));
+  state->resend_report_us = now;
+  state->resend_queue_max = 0;
+  state->resend_rejected = 0;
+}
+
+/* Ask for every missing packet that could still play, then retry until the
+ * tracker sees it or the playback cursor passes its RTP timestamp. */
+static void resend_service(audio_receiver_state_t *state) {
+  int64_t now = esp_timer_get_time();
+  bool can_ask =
+      state->retransmit_enabled && state->control_socket > 0 &&
+      (state->last_resend_error_time_us == 0 ||
+       now - state->last_resend_error_time_us >= RESEND_ERROR_BACKOFF_US);
+
+  bool playing =
+      __atomic_load_n(&state->timing.playing, __ATOMIC_RELAXED) &&
+      __atomic_load_n(&state->timing.playout_started, __ATOMIC_RELAXED) &&
+      __atomic_load_n(&state->timing.expected_rtp_valid, __ATOMIC_RELAXED);
+  uint32_t cursor_rtp =
+      __atomic_load_n(&state->timing.expected_rtp, __ATOMIC_RELAXED);
+
+  rtp_resend_range_t ranges[RESEND_MAX_REQUESTS];
+  size_t range_count =
+      rtp_resend_collect(&state->resend, (uint32_t)(now / 1000), playing,
+                         cursor_rtp, ranges, can_ask ? RESEND_MAX_REQUESTS : 0);
+  for (size_t i = 0; i < range_count; i++) {
+    if (!send_resend_request(state, ranges[i].first, ranges[i].count)) {
+      break;
     }
-    state->stats.last_seq = seq;
-    return true;
   }
 
-  if (resend_mark_received(state, seq)) {
-    return true;
-  }
-
-  ESP_LOGD(TAG, "Dropping stale RTP packet seq=%u expected=%u", seq,
-           expected_seq);
-  return false;
+  resend_report(state, now);
 }
 
 static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
@@ -320,7 +217,8 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
                          (struct sockaddr *)src_addr, addr_len);
   if (len < 0) {
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      resend_retry_if_due(state);
+      resend_sync(state);
+      resend_service(state);
       return true;
     }
     if (stream->running) {
@@ -334,6 +232,12 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
   }
 
   state->stats.packets_received++;
+
+  int queued = 0;
+  if (ioctl(state->data_socket, FIONREAD, &queued) == 0 && queued > 0 &&
+      (uint32_t)queued > state->resend_queue_max) {
+    state->resend_queue_max = (uint32_t)queued;
+  }
 
   const uint8_t *rtp_data = packet;
   size_t rtp_len = (size_t)len;
@@ -358,17 +262,21 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
     return true;
   }
 
-  if (is_retransmit) {
-    if (!resend_mark_received(state, seq)) {
-      ESP_LOGD(TAG, "Dropping stale retransmit seq=%u", seq);
-      return true;
-    }
-    resend_retry_if_due(state);
-  } else if (!track_regular_rtp_sequence(state, seq)) {
+  resend_sync(state);
+  uint32_t skipped_before = state->resend.counts.skipped;
+  rtp_resend_verdict_t verdict =
+      rtp_resend_on_packet(&state->resend, seq, timestamp, is_retransmit);
+  state->stats.packets_dropped += state->resend.counts.skipped - skipped_before;
+  resend_service(state);
+
+  if (verdict == RTP_RESEND_UNWANTED) {
+    ESP_LOGD(TAG, "Dropping unwanted RTP packet seq=%u retransmit=%d", seq,
+             is_retransmit);
     return true;
-  } else {
+  }
+  if (verdict == RTP_RESEND_NEWEST) {
+    state->stats.last_seq = seq;
     state->stats.last_timestamp = timestamp;
-    resend_retry_if_due(state);
   }
 
   state->blocks_read++;
@@ -392,6 +300,7 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
 
   if (!audio_stream_process_frame(state, timestamp, audio_data, audio_len)) {
     state->stats.packets_dropped++;
+    state->resend_rejected++;
   }
 
   return true;
@@ -400,6 +309,7 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
 static void receiver_task(void *pvParameters) {
   audio_stream_t *stream = (audio_stream_t *)pvParameters;
   audio_receiver_state_t *state = audio_stream_state(stream);
+  int64_t next_diag_us = esp_timer_get_time() + AUDIO_DIAG_INTERVAL_US;
 
   if (!s_recv_packet_buf) {
     s_recv_packet_buf =
@@ -423,6 +333,14 @@ static void receiver_task(void *pvParameters) {
     if (!realtime_receive_packet(stream, packet, &src_addr, &addr_len)) {
       break;
     }
+    int64_t now_us = esp_timer_get_time();
+    if (now_us >= next_diag_us) {
+      UBaseType_t stack_free = uxTaskGetStackHighWaterMark(NULL);
+      bool heap_ok = heap_caps_check_integrity_all(false);
+      ESP_LOGI(TAG, "audio_recv diag: stack_free=%u heap_ok=%d",
+               (unsigned)stack_free, heap_ok);
+      next_diag_us = now_us + AUDIO_DIAG_INTERVAL_US;
+    }
   }
 
   state->task_handle = NULL;
@@ -444,6 +362,7 @@ static uint32_t nctoh32(const uint8_t *data) {
 static void control_receiver_task(void *pvParameters) {
   audio_stream_t *stream = (audio_stream_t *)pvParameters;
   audio_receiver_state_t *state = audio_stream_state(stream);
+  int64_t next_diag_us = esp_timer_get_time() + AUDIO_DIAG_INTERVAL_US;
 
   if (!s_ctrl_packet_buf) {
     s_ctrl_packet_buf =
@@ -465,6 +384,13 @@ static void control_receiver_task(void *pvParameters) {
   while (stream->running) {
     ssize_t len = recvfrom(state->control_socket, packet, MAX_RTP_PACKET_SIZE,
                            0, (struct sockaddr *)&src_addr, &addr_len);
+
+    int64_t now_us = esp_timer_get_time();
+    if (now_us >= next_diag_us) {
+      UBaseType_t stack_free = uxTaskGetStackHighWaterMark(NULL);
+      ESP_LOGI(TAG, "ctrl_recv diag: stack_free=%u", (unsigned)stack_free);
+      next_diag_us = now_us + AUDIO_DIAG_INTERVAL_US;
+    }
 
     if (len < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -576,7 +502,7 @@ static esp_err_t realtime_start(audio_stream_t *stream, uint16_t port) {
   if (state->data_socket < 0) {
     return ESP_FAIL;
   }
-  // Keep the receive loop awake so resend_retry_if_due() can repeat NACKs
+  // Keep the receive loop awake so resend_service() can repeat NACKs
   // even when no fresh RTP packets arrive.
   struct timeval tv = {.tv_sec = 0, .tv_usec = 50000};
   setsockopt(state->data_socket, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -646,10 +572,12 @@ static void realtime_stop(audio_stream_t *stream) {
   stream->running = false;
 
   if (state->data_socket > 0) {
+    shutdown(state->data_socket, SHUT_RDWR);
     close(state->data_socket);
     state->data_socket = 0;
   }
   if (state->control_socket > 0) {
+    shutdown(state->control_socket, SHUT_RDWR);
     close(state->control_socket);
     state->control_socket = 0;
   }

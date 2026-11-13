@@ -16,6 +16,8 @@ class RuntimeControlContractTests(unittest.TestCase):
         cls.log_source = read("main/network/log_stream.c")
         cls.log_header = read("main/network/log_stream.h")
         cls.server = read("main/network/web_server.c")
+        cls.settings = read("main/settings.c")
+        cls.settings_header = read("main/settings.h")
         cls.led = read("main/led.c")
         cls.kconfig = read("main/Kconfig.projbuild")
         cls.s3_defaults = read("config/sdkconfig.defaults.esp32s3")
@@ -40,9 +42,8 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn(".method = HTTP_GET", self.server)
         self.assertIn(".method = HTTP_POST", self.server)
 
-    def test_log_capture_defaults_off_and_skips_web_formatting(self) -> None:
+    def test_log_capture_skips_web_formatting_while_disabled(self) -> None:
         self.assertIn("static volatile bool s_capture_enabled", self.log_source)
-        self.assertIn("s_capture_enabled = false;", self.log_source)
         self.assertIn("if (!s_capture_enabled)", self.log_source)
         self.assertIn("log_stream_set_enabled(bool enabled)", self.log_source)
         self.assertIn("log_stream_is_enabled(void)", self.log_source)
@@ -60,6 +61,31 @@ class RuntimeControlContractTests(unittest.TestCase):
         self.assertIn("xSemaphoreTake(s_mutex", setter_body)
         self.assertIn("s_head = s_tail = 0;", setter_body)
         self.assertIn("s_capture_enabled ? BROADCAST_INTERVAL_MS : 1000", self.log_source)
+
+    def test_log_capture_persists_user_choice_across_refresh_and_reboot(self) -> None:
+        self.assertIn("NVS_KEY_WEB_LOG_ENABLED", self.settings)
+        self.assertIn('"web_log_en"', self.settings)
+        self.assertIn(
+            "bool settings_web_log_enabled(void);", self.settings_header
+        )
+        self.assertIn(
+            "esp_err_t settings_set_web_log_enabled(bool enabled);",
+            self.settings_header,
+        )
+        self.assertIn(
+            "nvs_get_u8(nvs, NVS_KEY_WEB_LOG_ENABLED", self.settings
+        )
+        self.assertIn(
+            "nvs_set_u8(nvs, NVS_KEY_WEB_LOG_ENABLED", self.settings
+        )
+        self.assertIn(
+            "s_capture_enabled = settings_web_log_enabled();", self.log_source
+        )
+
+        handler_start = self.server.index("static esp_err_t web_log_post_handler")
+        handler_end = self.server.index("static esp_err_t led_brightness_get_handler")
+        handler = self.server[handler_start:handler_end]
+        self.assertIn("settings_set_web_log_enabled(requested)", handler)
 
     def test_led_brightness_auto_save_is_serial_and_latest_wins(self) -> None:
         for token in (

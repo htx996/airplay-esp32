@@ -10,36 +10,46 @@ def read(path: str) -> str:
 
 
 class WebSocketLogStabilityContractTests(unittest.TestCase):
-    def test_duplicate_registration_and_disconnect_paths_are_safe(self) -> None:
+    def test_broadcast_discovers_live_clients_instead_of_remembering_fds(self) -> None:
         source = read("main/network/log_stream.c")
 
-        self.assertIn("client_registered_locked(fd)", source)
-        self.assertIn("frame.type == HTTPD_WS_TYPE_CLOSE", source)
-        self.assertIn("remove_client_fd(fd)", source)
-        self.assertNotIn("static void remove_client(int index)", source)
+        self.assertIn("httpd_get_client_list(s_server", source)
+        self.assertNotIn("static int s_clients[", source)
+        self.assertNotIn("s_client_count", source)
+        self.assertNotIn("s_client_mutex", source)
 
-    def test_broadcast_snapshots_clients_then_sends_without_mutex(self) -> None:
+    def test_broadcast_validates_each_live_client_and_sends_synchronously(self) -> None:
         source = read("main/network/log_stream.c")
 
-        copy_clients = source.index("memcpy(clients, s_clients")
-        release_mutex = source.index("xSemaphoreGive(s_client_mutex)", copy_clients)
-        validate_fd = source.index("httpd_ws_get_fd_info(s_server, fd)", release_mutex)
-        send_data = source.index("httpd_ws_send_data(s_server, fd, &frame)", validate_fd)
-        self.assertLess(copy_clients, release_mutex)
-        self.assertLess(release_mutex, validate_fd)
+        list_clients = source.index("httpd_get_client_list(s_server")
+        validate_fd = source.index("httpd_ws_get_fd_info(s_server", list_clients)
+        send_data = source.index("httpd_ws_send_data(s_server", validate_fd)
+        self.assertLess(list_clients, validate_fd)
         self.assertLess(validate_fd, send_data)
         self.assertNotIn("httpd_ws_send_frame_async(", source)
+        self.assertNotIn("httpd_ws_send_data_async(", source)
 
-    def test_client_count_is_only_mutated_while_locked(self) -> None:
+    def test_browser_frames_are_fully_drained(self) -> None:
         source = read("main/network/log_stream.c")
 
-        self.assertIn("static void remove_client_fd(int fd)", source)
-        remove_start = source.index("static void remove_client_fd(int fd)")
-        remove_end = source.index("static esp_err_t ws_log_handler", remove_start)
-        remove_body = source[remove_start:remove_end]
-        self.assertIn("xSemaphoreTake(s_client_mutex", remove_body)
-        self.assertIn("s_client_count--", remove_body)
-        self.assertIn("xSemaphoreGive(s_client_mutex)", remove_body)
+        handler_start = source.index("static esp_err_t ws_log_handler")
+        handler_end = source.index("/*  Broadcast task", handler_start)
+        handler = source[handler_start:handler_end]
+        self.assertIn("httpd_ws_recv_frame(req, &frame, 0)", handler)
+        self.assertIn("httpd_ws_recv_frame(req, &frame, sizeof(payload))", handler)
+
+    def test_browser_reconnect_restores_capture_without_clearing_buffer(self) -> None:
+        source = read("main/network/log_stream.c")
+
+        handler_start = source.index("static esp_err_t ws_log_handler")
+        handler_end = source.index("/*  Broadcast task", handler_start)
+        handler = source[handler_start:handler_end]
+        self.assertIn("log_stream_set_enabled(true)", handler)
+
+        setter_start = source.index("esp_err_t log_stream_set_enabled")
+        setter_end = source.index("bool log_stream_is_enabled", setter_start)
+        setter = source[setter_start:setter_end]
+        self.assertIn("if (enabled == s_capture_enabled)", setter)
 
 
 if __name__ == "__main__":

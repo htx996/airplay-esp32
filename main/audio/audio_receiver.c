@@ -26,15 +26,19 @@ static const char *TAG = "audio_recv";
 
 static audio_receiver_state_t receiver = {0};
 
+static bool audio_receiver_tasks_active(void) {
+  return receiver.task_handle != NULL || receiver.control_task_handle != NULL ||
+         receiver.buffered_task_handle != NULL;
+}
+
 static void audio_receiver_reset_stats(void) {
   memset(&receiver.stats, 0, sizeof(receiver.stats));
 }
 
 static void audio_receiver_reset_resend_state(void) {
-  receiver.rtp_sequence_valid = false;
-  receiver.resend_window_first = 0;
-  memset(receiver.resend_missing_mask, 0, sizeof(receiver.resend_missing_mask));
-  receiver.resend_last_request_time_us = 0;
+  // The realtime receive task owns the tracker and applies the reset before
+  // processing its next packet, avoiding a cross-task bookkeeping race.
+  __atomic_add_fetch(&receiver.resend_generation, 1U, __ATOMIC_RELEASE);
   receiver.last_resend_error_time_us = 0;
 }
 
@@ -130,6 +134,16 @@ void audio_receiver_set_format(const audio_format_t *format) {
     return;
   }
   if (!receiver.realtime_stream || !receiver.buffered_stream) {
+    return;
+  }
+  // AirPlay 2 legitimately sends RECORD before the stream SETUP.  That starts
+  // the UDP receive tasks while decoder is still NULL; the following SETUP
+  // must be allowed to create the session's first decoder.  Only replacing an
+  // existing decoder is unsafe while a receive task may still be using it.
+  if (audio_receiver_tasks_active() && receiver.decoder != NULL) {
+    ESP_LOGE(
+        TAG,
+        "Refusing to replace active decoder while receive tasks are active");
     return;
   }
 
@@ -533,6 +547,12 @@ void audio_receiver_stop(void) {
   if (receiver.buffered_stream && receiver.buffered_stream->ops &&
       receiver.buffered_stream->ops->stop) {
     receiver.buffered_stream->ops->stop(receiver.buffered_stream);
+  }
+
+  if (audio_receiver_tasks_active()) {
+    ESP_LOGE(TAG,
+             "Receive tasks did not stop; preserving decoder and stream state");
+    return;
   }
 
   audio_decoder_destroy(receiver.decoder);

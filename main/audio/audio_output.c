@@ -34,6 +34,7 @@
 // Keep these in sync with the i2s_chan_config_t initialisation below.
 #define I2S_DMA_DESC_NUM  8
 #define I2S_DMA_FRAME_NUM 256
+#define AUDIO_DIAG_INTERVAL_US 30000000LL
 
 /* Max output frames after resampling one input frame */
 #define MAX_RESAMPLE_FRAMES \
@@ -192,6 +193,7 @@ static void playback_task(void *arg) {
   int16_t *pcm = malloc((size_t)(FRAME_SAMPLES + 1) * 2 * sizeof(int16_t));
   int16_t *silence = calloc((size_t)FRAME_SAMPLES * 2, sizeof(int16_t));
   int16_t *resample_buf = malloc(MAX_RESAMPLE_FRAMES * 2 * sizeof(int16_t));
+  int64_t next_diag_us = esp_timer_get_time() + AUDIO_DIAG_INTERVAL_US;
   if (!pcm || !silence || !resample_buf) {
     ESP_LOGE(TAG, "Failed to allocate buffers");
     free(pcm);
@@ -204,6 +206,12 @@ static void playback_task(void *arg) {
 
   size_t written;
   while (playback_running) {
+    int64_t now_us = esp_timer_get_time();
+    if (now_us >= next_diag_us) {
+      UBaseType_t stack_free = uxTaskGetStackHighWaterMark(NULL);
+      ESP_LOGI(TAG, "audio_play diag: stack_free=%u", (unsigned)stack_free);
+      next_diag_us = now_us + AUDIO_DIAG_INTERVAL_US;
+    }
     if (resample_reinit_needed) {
       resample_reinit_needed = false;
       audio_resample_init((uint32_t)source_rate, OUTPUT_RATE, 2);

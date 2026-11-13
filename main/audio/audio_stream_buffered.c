@@ -241,11 +241,13 @@ static void buffered_stop(audio_stream_t *stream) {
   stream->running = false;
 
   if (state->buffered_client_socket > 0) {
+    shutdown(state->buffered_client_socket, SHUT_RDWR);
     close(state->buffered_client_socket);
     state->buffered_client_socket = -1;
   }
 
   if (state->buffered_listen_socket > 0) {
+    shutdown(state->buffered_listen_socket, SHUT_RDWR);
     close(state->buffered_listen_socket);
     state->buffered_listen_socket = -1;
   }

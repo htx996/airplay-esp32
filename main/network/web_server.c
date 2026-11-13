@@ -7,6 +7,7 @@
 #include "esp_system.h"
 #include "cJSON.h"
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -77,19 +78,92 @@ static httpd_handle_t s_server = NULL;
 #define AP_IP_ADDR              0x0104A8C0
 #define STORAGE_PARTITION_LABEL "storage"
 #define STORAGE_WRITE_CHUNK     4096
+#define STATIC_PATH_MAX         128
+#define HTTP_HEADER_BUFFER_SIZE 160
+
+static bool header_contains_case_insensitive(const char *value,
+                                             const char *needle) {
+  size_t needle_len = strlen(needle);
+  for (const char *cursor = value; *cursor; cursor++) {
+    if (strncasecmp(cursor, needle, needle_len) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool request_accepts_gzip(httpd_req_t *req) {
+  size_t length = httpd_req_get_hdr_value_len(req, "Accept-Encoding");
+  if (length == 0 || length >= HTTP_HEADER_BUFFER_SIZE) {
+    return false;
+  }
+
+  char value[HTTP_HEADER_BUFFER_SIZE];
+  if (httpd_req_get_hdr_value_str(req, "Accept-Encoding", value,
+                                  sizeof(value)) != ESP_OK) {
+    return false;
+  }
+  return header_contains_case_insensitive(value, "gzip");
+}
+
+static uint32_t web_asset_hash(const uint8_t *data, size_t length) {
+  uint32_t hash = 2166136261u;
+  for (size_t i = 0; i < length; i++) {
+    hash ^= data[i];
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+static bool request_etag_matches(httpd_req_t *req, const char *etag) {
+  size_t length = httpd_req_get_hdr_value_len(req, "If-None-Match");
+  if (length == 0 || length >= HTTP_HEADER_BUFFER_SIZE) {
+    return false;
+  }
+
+  char value[HTTP_HEADER_BUFFER_SIZE];
+  if (httpd_req_get_hdr_value_str(req, "If-None-Match", value,
+                                  sizeof(value)) != ESP_OK) {
+    return false;
+  }
+  return strcmp(value, "*") == 0 || strcmp(value, etag) == 0;
+}
 
 static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
                                    const char *content_type) {
-  FILE *f = fopen(path, "rb");
+  char compressed_path[STATIC_PATH_MAX];
+  const char *response_path = path;
+  bool compressed = false;
+  FILE *f = NULL;
+
+  int compressed_path_length =
+      snprintf(compressed_path, sizeof(compressed_path), "%s.gz", path);
+  if (request_accepts_gzip(req) && compressed_path_length > 0 &&
+      compressed_path_length < (int)sizeof(compressed_path)) {
+    f = fopen(compressed_path, "rb");
+    if (f) {
+      response_path = compressed_path;
+      compressed = true;
+    }
+  }
+
+  if (!f) {
+    f = fopen(path, "rb");
+  }
   if (!f) {
     ESP_LOGE(TAG, "Failed to open %s", path);
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
     return ESP_FAIL;
   }
   httpd_resp_set_type(req, content_type);
+  httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+  httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
+  if (compressed) {
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+  }
 
   struct stat st;
-  if (stat(path, &st) == 0 && st.st_size > 0 &&
+  if (stat(response_path, &st) == 0 && st.st_size > 0 &&
       st.st_size <= STATIC_FILE_BUFFER_MAX) {
     size_t file_size = (size_t)st.st_size;
     char *file_buf =
@@ -100,6 +174,25 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
     if (file_buf) {
       size_t read_len = fread(file_buf, 1, file_size, f);
       fclose(f);
+      if (read_len != file_size) {
+        free(file_buf);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "Failed to read file");
+        return ESP_FAIL;
+      }
+
+      char etag[32];
+      snprintf(etag, sizeof(etag), "\"%08lx-%u\"",
+               (unsigned long)web_asset_hash((const uint8_t *)file_buf,
+                                             read_len),
+               (unsigned)read_len);
+      httpd_resp_set_hdr(req, "ETag", etag);
+      if (request_etag_matches(req, etag)) {
+        free(file_buf);
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+      }
+
       esp_err_t err = httpd_resp_send(req, file_buf, read_len);
       free(file_buf);
       return err;
@@ -315,7 +408,6 @@ static bool update_gpio_field(cJSON *json, const char *key, int *target,
 }
 
 static esp_err_t portal_index_handler(httpd_req_t *req) {
-  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return serve_spiffs_file(req, "/spiffs/www/index.html", "text/html");
 }
 
@@ -570,7 +662,18 @@ static esp_err_t web_log_post_handler(httpd_req_t *req) {
       cJSON_AddStringToObject(response, "error", "enabled must be a boolean");
     } else {
       bool requested = cJSON_IsTrue(enabled);
+      bool previous = log_stream_is_enabled();
       esp_err_t err = log_stream_set_enabled(requested);
+      if (err == ESP_OK) {
+        err = settings_set_web_log_enabled(requested);
+        if (err != ESP_OK) {
+          esp_err_t rollback_err = log_stream_set_enabled(previous);
+          if (rollback_err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to restore Web log state after NVS error: %s",
+                     esp_err_to_name(rollback_err));
+          }
+        }
+      }
       if (err == ESP_OK) {
         cJSON_AddBoolToObject(response, "success", true);
         cJSON_AddBoolToObject(response, "enabled", requested);

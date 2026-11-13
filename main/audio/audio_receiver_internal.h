@@ -14,10 +14,9 @@
 #include "audio_receiver.h"
 #include "audio_stream.h"
 #include "audio_timing.h"
+#include "rtp_resend.h"
 
-#define MAX_RTP_PACKET_SIZE       2048
-#define AUDIO_RESEND_WINDOW_BITS  256
-#define AUDIO_RESEND_WINDOW_WORDS (AUDIO_RESEND_WINDOW_BITS / 64)
+#define MAX_RTP_PACKET_SIZE 2048
 
 typedef struct {
   audio_stream_t *stream;
@@ -53,10 +52,14 @@ typedef struct {
   struct sockaddr_in client_control_addr; // Client's control address for NACKs
   bool retransmit_enabled;                // True when client address is set
   int64_t last_resend_error_time_us;      // Backoff timer on sendto failure
-  bool rtp_sequence_valid;
-  uint16_t resend_window_first;
-  uint64_t resend_missing_mask[AUDIO_RESEND_WINDOW_WORDS];
-  int64_t resend_last_request_time_us;
+  // The receive task owns the tracker. Other tasks request a reset by
+  // incrementing resend_generation so they cannot race packet processing.
+  rtp_resend_t resend;
+  uint32_t resend_generation;
+  uint32_t resend_generation_seen;
+  int64_t resend_report_us;
+  uint32_t resend_queue_max;
+  uint32_t resend_rejected;
 
   // Post-seek RTP gates: together they form a window [discard_before_rtp,
   // discard_above_rtp] around the new anchor.  Frames outside the window are

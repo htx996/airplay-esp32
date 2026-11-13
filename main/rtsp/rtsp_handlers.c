@@ -80,7 +80,8 @@ bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
 }
 
 // Event port task state
-#define EVENT_STACK_SIZE 3072
+#define EVENT_STACK_SIZE 6144
+#define EVENT_DIAG_INTERVAL_TICKS pdMS_TO_TICKS(30000)
 
 // Default playout latency for realtime (type 96) streams when SETUP does not
 // carry a usable latencyMin: 11025 samples = 250 ms at 44.1 kHz.  This is the
@@ -91,6 +92,16 @@ static int event_client_socket = -1;
 static int event_listen_socket = -1;
 static TaskHandle_t event_task_handle = NULL;
 static volatile bool event_task_should_stop = false;
+
+static void report_event_task_health(TickType_t *next_diag_tick) {
+  TickType_t now = xTaskGetTickCount();
+  if ((int32_t)(now - *next_diag_tick) < 0) {
+    return;
+  }
+  UBaseType_t stack_free = uxTaskGetStackHighWaterMark(NULL);
+  ESP_LOGI(TAG, "event_port diag: stack_free=%u", (unsigned)stack_free);
+  *next_diag_tick = now + EVENT_DIAG_INTERVAL_TICKS;
+}
 
 void rtsp_get_device_id(char *device_id, size_t len) {
   uint8_t mac[6];
@@ -185,8 +196,11 @@ static bool start_audio_receiver_or_fail(int socket, rtsp_conn_t *conn,
 static void event_port_task(void *pvParameters) {
   int listen_socket = (int)(intptr_t)pvParameters;
   event_listen_socket = listen_socket;
+  TickType_t next_diag_tick =
+      xTaskGetTickCount() + EVENT_DIAG_INTERVAL_TICKS;
 
   while (!event_task_should_stop && listen_socket >= 0) {
+    report_event_task_health(&next_diag_tick);
     fd_set read_fds;
     FD_ZERO(&read_fds);
     FD_SET(listen_socket, &read_fds);
@@ -235,6 +249,7 @@ static void event_port_task(void *pvParameters) {
 
       // Monitor connection for disconnection
       while (event_client_socket >= 0 && !event_task_should_stop) {
+        report_event_task_health(&next_diag_tick);
         fd_set cfds;
         FD_ZERO(&cfds);
         FD_SET(event_client_socket, &cfds);

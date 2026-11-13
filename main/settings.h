@@ -177,6 +177,12 @@ bool settings_airplay_metadata_enabled(void);
 /** Persist whether AirPlay text, artwork, and progress metadata are enabled. */
 esp_err_t settings_set_airplay_metadata_enabled(bool enabled);
 
+/** Return whether Web log capture is enabled. */
+bool settings_web_log_enabled(void);
+
+/** Persist whether Web log capture is enabled. */
+esp_err_t settings_set_web_log_enabled(bool enabled);
+
 /**
  * Fill a GPIO config struct with compile-time defaults.
  */

@@ -23,6 +23,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_EQ_GAINS         "eq_gains"
 #define NVS_KEY_LED_BRIGHTNESS   "led_bright"
 #define NVS_KEY_METADATA_ENABLED "metadata_en"
+#define NVS_KEY_WEB_LOG_ENABLED  "web_log_en"
 #define NVS_KEY_GPIO_CFG         "gpio_cfg"
 #define NVS_KEY_POWER_CYCLES     "pc_cycles"
 #define NVS_KEY_POWER_PENDING    "pc_pending"
@@ -55,6 +56,7 @@ static bool g_eq_loaded = false;
 static settings_gpio_config_t g_gpio_config;
 static bool g_gpio_loaded = false;
 static bool g_airplay_metadata_enabled = true;
+static bool g_web_log_enabled = false;
 
 typedef struct {
   uint8_t completed_cycles;
@@ -250,6 +252,17 @@ esp_err_t settings_init(void) {
     } else if (err != ESP_ERR_NVS_NOT_FOUND) {
       ESP_LOGW(TAG,
                "Failed to load AirPlay metadata setting: %s; using enabled",
+               esp_err_to_name(err));
+    }
+
+    uint8_t web_log_enabled = 0;
+    err = nvs_get_u8(nvs, NVS_KEY_WEB_LOG_ENABLED, &web_log_enabled);
+    if (err == ESP_OK) {
+      g_web_log_enabled = web_log_enabled != 0;
+      ESP_LOGI(TAG, "Loaded Web log setting: %s",
+               g_web_log_enabled ? "enabled" : "disabled");
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+      ESP_LOGW(TAG, "Failed to load Web log setting: %s; using disabled",
                esp_err_to_name(err));
     }
 
@@ -783,6 +796,40 @@ esp_err_t settings_set_airplay_metadata_enabled(bool enabled) {
              enabled ? "enabled" : "disabled");
   } else {
     ESP_LOGE(TAG, "Failed to save AirPlay metadata setting: %s",
+             esp_err_to_name(err));
+  }
+  return err;
+}
+
+bool settings_web_log_enabled(void) {
+  return g_web_log_enabled;
+}
+
+esp_err_t settings_set_web_log_enabled(bool enabled) {
+  if (enabled == g_web_log_enabled) {
+    return ESP_OK;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS for Web log setting: %s",
+             esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_u8(nvs, NVS_KEY_WEB_LOG_ENABLED, enabled ? 1 : 0);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    g_web_log_enabled = enabled;
+    ESP_LOGI(TAG, "Saved Web log setting: %s",
+             enabled ? "enabled" : "disabled");
+  } else {
+    ESP_LOGE(TAG, "Failed to save Web log setting: %s",
              esp_err_to_name(err));
   }
   return err;

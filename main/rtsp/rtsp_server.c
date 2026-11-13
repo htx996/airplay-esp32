@@ -33,6 +33,8 @@ static const char *TAG = "rtsp_server";
 
 #define CLIENT_STACK_SIZE 8192
 #define SERVER_STACK_SIZE 4096
+#define CLIENT_STOP_WAIT_TICKS 60
+#define CLIENT_DIAG_INTERVAL_TICKS pdMS_TO_TICKS(30000)
 
 static int server_socket = -1;
 static TaskHandle_t server_task_handle = NULL;
@@ -57,6 +59,16 @@ static int current_slot = 0;
 // Flag set by the play/pause button to tell the grace period loop
 // to send a DACP resume command and keep waiting for reconnect.
 static volatile bool s_resume_requested = false;
+
+static void report_client_task_health(TickType_t *next_diag_tick) {
+  TickType_t now = xTaskGetTickCount();
+  if ((int32_t)(now - *next_diag_tick) < 0) {
+    return;
+  }
+  UBaseType_t stack_free = uxTaskGetStackHighWaterMark(NULL);
+  ESP_LOGI(TAG, "rtsp_client diag: stack_free=%u", (unsigned)stack_free);
+  *next_diag_tick = now + CLIENT_DIAG_INTERVAL_TICKS;
+}
 
 // Public API for volume control
 void airplay_set_volume(float volume_db) {
@@ -148,6 +160,8 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
 static void client_task(void *pvParameters) {
   int slot_idx = (int)(intptr_t)pvParameters;
   client_slot_t *slot = &clients[slot_idx];
+  TickType_t next_diag_tick =
+      xTaskGetTickCount() + CLIENT_DIAG_INTERVAL_TICKS;
 
   // Create connection state
   rtsp_conn_t *conn = rtsp_conn_create();
@@ -201,9 +215,11 @@ static void client_task(void *pvParameters) {
   setsockopt(slot->socket, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
   while (server_running && !slot->should_stop) {
+    report_client_task_health(&next_diag_tick);
     if (conn->encrypted_mode) {
       // Encrypted mode
       while (server_running && conn->encrypted_mode && !slot->should_stop) {
+        report_client_task_health(&next_diag_tick);
         if (buf_len >= buf_capacity - 1024) {
           size_t new_cap = buf_capacity < RTSP_BUFFER_LARGE ? RTSP_BUFFER_LARGE
                                                             : buf_capacity * 2;
@@ -395,6 +411,13 @@ static void signal_old_client_stop(int old_slot) {
   // Task will clean itself up
 }
 
+static bool wait_for_client_task_stopped(int slot_idx, int timeout_ticks) {
+  while (clients[slot_idx].task != NULL && timeout_ticks-- > 0) {
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  return clients[slot_idx].task == NULL;
+}
+
 static void server_task(void *pvParameters) {
   (void)pvParameters;
 
@@ -463,33 +486,37 @@ static void server_task(void *pvParameters) {
     // Find slot for new client (alternate between 0 and 1)
     int new_slot = 1 - current_slot;
 
-    // If new slot still has a running task, wait for it to fully exit.
-    // With static TCBs we MUST NOT reuse until the old task is deleted.
+    // A slot can still be winding down after a rapid reconnect. Do not reuse
+    // it until cleanup has released all per-session resources.
     if (clients[new_slot].task != NULL) {
       clients[new_slot].should_stop = true;
       if (clients[new_slot].socket >= 0) {
         shutdown(clients[new_slot].socket, SHUT_RDWR);
       }
-      int timeout = 30; // 3 seconds max
-      while (clients[new_slot].task != NULL && timeout > 0) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        timeout--;
-      }
-      if (clients[new_slot].task != NULL) {
+      if (!wait_for_client_task_stopped(new_slot, CLIENT_STOP_WAIT_TICKS)) {
         ESP_LOGE(TAG, "Slot %d task did not exit in time", new_slot);
         close(new_socket);
         continue;
       }
     }
-    // Signal old client to stop (in background)
+
+    // The receiver, decoder, clocks, and event port are global. Starting a
+    // replacement before the old client finishes cleanup lets the old task
+    // stop/free resources that the new task has just started using.
     signal_old_client_stop(current_slot);
+    if (!wait_for_client_task_stopped(current_slot,
+                                      CLIENT_STOP_WAIT_TICKS)) {
+      ESP_LOGE(TAG, "Current client task did not exit in time");
+      close(new_socket);
+      continue;
+    }
 
     // Setup new slot
     clients[new_slot].socket = new_socket;
     clients[new_slot].should_stop = false;
     clients[new_slot].is_old = false;
 
-    // Start new client task immediately.
+    // The previous owner of the global audio state is now fully stopped.
     clients[new_slot].task = NULL;
     BaseType_t task_ret =
         xTaskCreate(client_task, "rtsp_client", CLIENT_STACK_SIZE,
