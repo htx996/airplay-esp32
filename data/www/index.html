@@ -59,6 +59,7 @@
 }
 
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;min-height:100%}
 body{
   font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","SF Pro Display","Segoe UI","Helvetica Neue",sans-serif;
@@ -165,11 +166,11 @@ body{
 
 .top-grid{
   display:grid;
-  grid-template-columns:minmax(0,1.22fr) minmax(320px,.9fr);
+  grid-template-columns:minmax(0,1fr);
   gap:20px;
   margin-top:20px;
   margin-bottom:0;
-  align-items:stretch;
+  align-items:start;
 }
 
 .layout{
@@ -236,6 +237,25 @@ body{
   align-content:start;
 }
 
+.wifi-form-grid{
+  display:grid;
+  grid-template-columns:minmax(140px,.7fr) repeat(2,minmax(220px,1.35fr));
+  gap:14px;
+  align-items:end;
+}
+
+.wifi-form-grid.show-connect-action{
+  grid-template-columns:minmax(140px,.7fr) repeat(2,minmax(220px,1.35fr)) minmax(180px,.8fr);
+}
+
+.wifi-form-grid .btn{
+  width:100%;
+}
+
+.wifi-list:not(:empty){
+  margin-top:14px;
+}
+
 .device-card{
   display:grid;
   align-content:start;
@@ -245,12 +265,29 @@ body{
   gap:14px;
 }
 
+.device-settings-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 28px;
+  margin-top:8px;
+  align-items:start;
+}
+
+.setting-block{
+  min-width:0;
+}
+
 .device-name-row{
   display:grid;
-  grid-template-columns:minmax(0,1fr) 76px;
+  grid-template-columns:minmax(0,1fr);
   gap:10px;
   align-items:stretch;
-  padding-right:13px;
+  width:100%;
+  max-width:640px;
+}
+
+.device-name-row.show-save-action{
+  grid-template-columns:minmax(0,1fr) 76px;
 }
 
 .device-name-row input{
@@ -269,7 +306,7 @@ body{
   align-items:center;
   justify-content:space-between;
   gap:14px;
-  margin-top:10px;
+  margin-top:0;
   padding:14px 0;
   border:0;
   border-radius:0;
@@ -1158,6 +1195,7 @@ select:disabled{
 
 @media (max-width:960px){
   .top-grid{grid-template-columns:1fr}
+  .wifi-form-grid,.wifi-form-grid.show-connect-action,.device-settings-grid{grid-template-columns:1fr}
   .device-hints{grid-template-columns:1fr}
   .ota-grid{grid-template-columns:1fr}
 }
@@ -1183,6 +1221,8 @@ select:disabled{
   .eq-sliders{min-width:720px}
   .runtime-control{align-items:stretch;flex-direction:column}
   .runtime-control .switch{align-self:flex-end}
+  .device-name-row,.device-name-row.show-save-action{grid-template-columns:1fr}
+  .device-name-row .btn{width:100%}
   .channel-mode-select{width:100%;flex-basis:auto}
   .ota-pane > .btn-row{grid-template-columns:1fr}
 }
@@ -1205,23 +1245,19 @@ select:disabled{
           <h2>Wi‑Fi 配网</h2>
         </div>
       </div>
-      <div class="btn-row" style="margin-bottom:14px">
+      <div class="wifi-form-grid">
         <button class="btn btn-secondary" id="wifi-scan-btn" onclick="scanWiFi()">扫描网络</button>
-      </div>
-      <div id="wifi-list" class="wifi-list"></div>
-      <div class="stack" style="margin-top:14px">
         <div class="form-group">
           <label for="wifi-ssid">Wi-Fi名称</label>
-          <input type="text" id="wifi-ssid" placeholder="SSID名称">
+          <input type="text" id="wifi-ssid" placeholder="SSID名称" oninput="showWiFiConnectAction()">
         </div>
         <div class="form-group">
           <label for="wifi-pass">密码</label>
-          <input type="password" id="wifi-pass" placeholder="输入密码">
+          <input type="password" id="wifi-pass" placeholder="输入密码" oninput="showWiFiConnectAction()">
         </div>
+        <button class="btn btn-primary btn-block" id="wifi-connect-btn" hidden onclick="saveWiFi()">连接 Wi‑Fi</button>
       </div>
-      <div class="btn-row" style="margin-top:14px">
-        <button class="btn btn-primary btn-block" onclick="saveWiFi()">连接 Wi‑Fi</button>
-      </div>
+      <div id="wifi-list" class="wifi-list"></div>
       <div id="wifi-msg"></div>
     </article>
 
@@ -1235,69 +1271,81 @@ select:disabled{
         <div class="form-group">
           <label for="dev-name">AirPlay 设备名称</label>
           <div class="device-name-row">
-            <input type="text" id="dev-name" placeholder="我的音箱">
-            <button class="btn btn-primary" onclick="saveName()">保存</button>
+            <input type="text" id="dev-name" placeholder="我的音箱" oninput="updateNameSaveAction()">
+            <button class="btn btn-primary" id="device-name-save-btn" hidden onclick="saveName()">保存</button>
           </div>
         </div>
       </div>
       <div id="name-msg"></div>
-      <div class="runtime-control">
-        <div class="runtime-copy">
-          <strong>AirPlay 模式</strong>
-          <span>多房间模式使用 AirPlay 2；兼容模式用于只支持 AirPlay 1 的播放端，修改后需重启。</span>
+      <div class="device-settings-grid">
+        <div class="setting-block">
+          <div class="runtime-control">
+            <div class="runtime-copy">
+              <strong>AirPlay 模式</strong>
+              <span>多房间模式使用 AirPlay 2；兼容模式用于只支持 AirPlay 1 的播放端，修改后需重启。</span>
+            </div>
+            <select class="channel-mode-select" id="airplay-mode" aria-label="AirPlay 模式" disabled onchange="saveAirPlayMode()">
+              <option value="0">多房间（AirPlay 2）</option>
+              <option value="1">兼容模式（AirPlay 1）</option>
+            </select>
+          </div>
+          <div id="airplay-mode-msg"></div>
         </div>
-        <select class="channel-mode-select" id="airplay-mode" aria-label="AirPlay 模式" disabled onchange="saveAirPlayMode()">
-          <option value="0">多房间（AirPlay 2）</option>
-          <option value="1">兼容模式（AirPlay 1）</option>
-        </select>
+        <div class="setting-block" id="sendspin-control" hidden>
+          <div class="runtime-control">
+            <div class="runtime-copy">
+              <strong>Sendspin</strong>
+              <span>允许 Music Assistant 等 Sendspin 服务器播放到本设备，修改后需重启。</span>
+            </div>
+            <select class="channel-mode-select" id="sendspin-enable" aria-label="Sendspin" disabled onchange="saveSendspinMode()">
+              <option value="0">关闭</option>
+              <option value="1">开启</option>
+            </select>
+          </div>
+          <div id="sendspin-msg"></div>
+        </div>
+        <div class="setting-block">
+          <div class="runtime-control">
+            <div class="runtime-copy">
+              <strong>输出声道</strong>
+              <span>选择立体声、左声道、右声道或单声道输出。</span>
+            </div>
+            <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" disabled onchange="saveOutputChannel()">
+              <option value="0">立体声</option>
+              <option value="1">仅左声道</option>
+              <option value="2">仅右声道</option>
+              <option value="3">单声道（左+右）</option>
+            </select>
+          </div>
+          <div id="audio-channel-msg"></div>
+        </div>
+        <div class="setting-block">
+          <div class="runtime-control brightness-control">
+            <div class="runtime-copy">
+              <strong>LED 亮度</strong>
+              <span>调整状态灯、错误灯和 RGB 灯的整体亮度。</span>
+            </div>
+            <div class="brightness-row">
+              <input class="brightness-slider" type="range" id="led-brightness" min="0" max="255" value="128" aria-label="LED 亮度" oninput="queueLEDBrightnessSave(this.value, false)" onchange="queueLEDBrightnessSave(this.value, true)">
+              <span class="brightness-value" id="led-brightness-value">50%</span>
+            </div>
+          </div>
+          <div id="brightness-msg"></div>
+        </div>
+        <div class="setting-block">
+          <div class="runtime-control">
+            <div class="runtime-copy">
+              <strong>音频元数据</strong>
+              <span>开启后可接收歌曲名称、封面图片和播放进度；关闭后不处理这些信息。</span>
+            </div>
+            <label class="switch" for="airplay-metadata-enabled">
+              <input type="checkbox" id="airplay-metadata-enabled" aria-label="音频元数据" disabled onchange="applyAirPlayMetadataChange(this)">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <div id="metadata-msg"></div>
+        </div>
       </div>
-      <div id="airplay-mode-msg"></div>
-      <div class="runtime-control" id="sendspin-control" hidden>
-        <div class="runtime-copy">
-          <strong>Sendspin</strong>
-          <span>允许 Music Assistant 等 Sendspin 服务器播放到本设备，修改后需重启。</span>
-        </div>
-        <select class="channel-mode-select" id="sendspin-enable" aria-label="Sendspin" disabled onchange="saveSendspinMode()">
-          <option value="0">关闭</option>
-          <option value="1">开启</option>
-        </select>
-      </div>
-      <div id="sendspin-msg"></div>
-      <div class="runtime-control">
-        <div class="runtime-copy">
-          <strong>输出声道</strong>
-          <span>选择立体声、左声道、右声道或单声道输出。</span>
-        </div>
-        <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" disabled onchange="saveOutputChannel()">
-          <option value="0">立体声</option>
-          <option value="1">仅左声道</option>
-          <option value="2">仅右声道</option>
-          <option value="3">单声道（左+右）</option>
-        </select>
-      </div>
-      <div id="audio-channel-msg"></div>
-      <div class="runtime-control brightness-control">
-        <div class="runtime-copy">
-          <strong>LED 亮度</strong>
-          <span>调整状态灯、错误灯和 RGB 灯的整体亮度。</span>
-        </div>
-        <div class="brightness-row">
-          <input class="brightness-slider" type="range" id="led-brightness" min="0" max="255" value="128" aria-label="LED 亮度" oninput="queueLEDBrightnessSave(this.value, false)" onchange="queueLEDBrightnessSave(this.value, true)">
-          <span class="brightness-value" id="led-brightness-value">50%</span>
-        </div>
-      </div>
-      <div id="brightness-msg"></div>
-      <div class="runtime-control">
-        <div class="runtime-copy">
-          <strong>音频元数据</strong>
-          <span>开启后可接收歌曲名称、封面图片和播放进度；关闭后不处理这些信息。</span>
-        </div>
-        <label class="switch" for="airplay-metadata-enabled">
-          <input type="checkbox" id="airplay-metadata-enabled" aria-label="音频元数据" disabled onchange="applyAirPlayMetadataChange(this)">
-          <span class="switch-track"></span>
-        </label>
-      </div>
-      <div id="metadata-msg"></div>
     </article>
   </section>
 
@@ -1379,7 +1427,7 @@ select:disabled{
       </div>
       <div class="btn-row" style="margin-top:16px">
         <button class="btn btn-secondary" onclick="restoreGPIODefaults()">恢复默认值</button>
-        <button class="btn btn-primary" onclick="saveGPIOConfig()">保存 GPIO 映射</button>
+        <button class="btn btn-primary" id="gpio-save-btn" hidden onclick="saveGPIOConfig()">保存 GPIO 映射</button>
       </div>
       <div id="gpio-msg"></div>
       <div class="footnote">
@@ -1776,6 +1824,29 @@ function setGPIOField(id, value, defaults) {
   }
 }
 
+function isGPIOValueDirty(value, loadedValue) {
+  return value.trim() !== (loadedValue || '');
+}
+
+function updateGPIOSaveAction() {
+  var saveButton = document.getElementById('gpio-save-btn');
+  if (!saveButton) return false;
+  var changed = gpioFields.some(function(id) {
+    var input = document.getElementById(id);
+    return input && isGPIOValueDirty(input.value, input.dataset.loadedValue);
+  });
+  saveButton.hidden = !changed;
+  return changed;
+}
+
+function markGPIOFieldsClean() {
+  gpioFields.forEach(function(id) {
+    var input = document.getElementById(id);
+    if (input) input.dataset.loadedValue = input.value.trim();
+  });
+  updateGPIOSaveAction();
+}
+
 async function loadGPIOConfig() {
   try {
     var resp = await fetch('/api/gpio/config');
@@ -1785,6 +1856,7 @@ async function loadGPIOConfig() {
     gpioFields.forEach(function(id) {
       setGPIOField(id, data.config ? data.config[id] : -1, gpioDefaults);
     });
+    markGPIOFieldsClean();
   } catch (e) {
     msg('gpio-msg', '加载 GPIO 配置失败', 'err');
   }
@@ -1794,7 +1866,12 @@ function restoreGPIODefaults() {
   gpioFields.forEach(function(id) {
     setGPIOField(id, gpioDefaults[id], gpioDefaults);
   });
-  msg('gpio-msg', '表单已恢复默认 GPIO 值，保存后生效。', 'info');
+  var changed = updateGPIOSaveAction();
+  msg(
+    'gpio-msg',
+    changed ? '表单已恢复默认 GPIO 值，保存后生效。' : '当前 GPIO 已是默认值，无需保存。',
+    'info'
+  );
 }
 
 async function saveGPIOConfig() {
@@ -1812,6 +1889,7 @@ async function saveGPIOConfig() {
     });
     var data = await resp.json();
     if (data.success) {
+      markGPIOFieldsClean();
       msg('gpio-msg', data.message || 'GPIO 配置已保存，正在重启...', 'ok');
     } else {
       msg('gpio-msg', data.error || '保存 GPIO 配置失败', 'err');
@@ -1852,7 +1930,10 @@ async function scanWiFi() {
             node.classList.remove('sel');
           });
           item.classList.add('sel');
-          if (ssid) ssidInput.value = ssid;
+          if (ssid) {
+            ssidInput.value = ssid;
+            showWiFiConnectAction();
+          }
         };
         list.appendChild(item);
         if (!strongestSSID && ssid) {
@@ -1863,6 +1944,7 @@ async function scanWiFi() {
       if (strongestSSID) {
         ssidInput.value = strongestSSID;
         if (strongestItem) strongestItem.classList.add('sel');
+        showWiFiConnectAction();
         msg('wifi-msg', '已自动填入信号最强的网络：' + strongestSSID, 'info');
       }
     } else {
@@ -1875,9 +1957,34 @@ async function scanWiFi() {
   }
 }
 
+function setWiFiConnectActionVisible(visible) {
+  var grid = document.querySelector('.wifi-form-grid');
+  var button = document.getElementById('wifi-connect-btn');
+  if (!grid || !button) return;
+  button.hidden = !visible;
+  grid.classList.toggle('show-connect-action', visible);
+}
+
+function isWiFiConnectActionDirty(ssid, loadedSsid, password) {
+  return ssid.trim() !== (loadedSsid || '') || password !== '';
+}
+
+function showWiFiConnectAction() {
+  var ssidInput = document.getElementById('wifi-ssid');
+  var passwordInput = document.getElementById('wifi-pass');
+  if (!ssidInput || !passwordInput) return;
+  var changed = isWiFiConnectActionDirty(
+    ssidInput.value,
+    ssidInput.dataset.loadedSsid,
+    passwordInput.value
+  );
+  setWiFiConnectActionVisible(changed);
+}
+
 async function saveWiFi() {
   var ssid = document.getElementById('wifi-ssid').value.trim();
-  var password = document.getElementById('wifi-pass').value;
+  var passwordInput = document.getElementById('wifi-pass');
+  var password = passwordInput.value;
   if (!ssid) {
     msg('wifi-msg', '请先输入 Wi‑Fi SSID', 'err');
     return;
@@ -1891,6 +1998,9 @@ async function saveWiFi() {
     });
     var data = await resp.json();
     if (data.success) {
+      document.getElementById('wifi-ssid').dataset.loadedSsid = ssid;
+      passwordInput.value = '';
+      showWiFiConnectAction();
       msg('wifi-msg', 'Wi‑Fi 凭据已保存，正在重启...', 'ok');
     } else {
       msg('wifi-msg', data.error || '保存 Wi‑Fi 凭据失败', 'err');
@@ -1898,6 +2008,20 @@ async function saveWiFi() {
   } catch (e) {
     msg('wifi-msg', '保存 Wi‑Fi 凭据失败', 'err');
   }
+}
+
+function isDeviceNameActionDirty(name, loadedName) {
+  return name.trim() !== (loadedName || '');
+}
+
+function updateNameSaveAction() {
+  var input = document.getElementById('dev-name');
+  var button = document.getElementById('device-name-save-btn');
+  var row = document.querySelector('.device-name-row');
+  if (!input || !button || !row) return;
+  var changed = isDeviceNameActionDirty(input.value, input.dataset.loadedName);
+  button.hidden = !changed;
+  row.classList.toggle('show-save-action', changed);
 }
 
 async function saveName() {
@@ -1915,6 +2039,8 @@ async function saveName() {
     });
     var data = await resp.json();
     if (data.success) {
+      document.getElementById('dev-name').dataset.loadedName = name;
+      updateNameSaveAction();
       msg('name-msg', data.reannounced ?
         '设备名称已保存并重新广播。' :
         '设备名称已保存，网络连接后会更新广播名称。', 'ok');
@@ -2713,6 +2839,9 @@ async function loadInfo() {
         (wifiInput.value === '' || wifiInput.value === wifiInput.dataset.loadedSsid)) {
       wifiInput.value = displaySSID;
       wifiInput.dataset.loadedSsid = displaySSID;
+      if (!document.getElementById('wifi-pass').value) {
+        setWiFiConnectActionVisible(false);
+      }
     }
 
     var eqMode = document.getElementById('eq-mode');
@@ -2726,6 +2855,7 @@ async function loadInfo() {
         (nameInput.value === '' || nameInput.value === nameInput.dataset.loadedName)) {
       nameInput.value = currentName;
       nameInput.dataset.loadedName = currentName;
+      updateNameSaveAction();
     }
   } catch (e) {}
 }
@@ -2733,6 +2863,11 @@ async function loadInfo() {
 window.onload = function() {
   buildEQSliders();
   loadEQ();
+
+  gpioFields.forEach(function(id) {
+    var input = document.getElementById(id);
+    if (input) input.addEventListener('input', updateGPIOSaveAction);
+  });
 
   document.getElementById('fw-file').onchange = function(event) {
     var file = event.target.files[0];

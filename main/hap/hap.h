@@ -54,6 +54,12 @@ typedef struct {
   bool pair_setup_transient;
   bool session_established;
 
+  // Verified HomeKit controller, if this is a persistent pairing.
+  uint8_t controller_id[64];
+  size_t controller_id_len;
+  uint8_t controller_key[32];
+  bool controller_verified;
+
   // SRP session for pair-setup
   struct srp_session *srp;
 } hap_session_t;
@@ -68,6 +74,17 @@ esp_err_t hap_init(void);
  * Get device's Ed25519 public key (for mDNS pk field)
  */
 const uint8_t *hap_get_public_key(void);
+
+/** Stable UUIDs derived from the saved Ed25519 identity. */
+const char *hap_get_pairing_id(void);
+const char *hap_get_session_id(void);
+
+/** Erase only the long-term HomeKit accessory identity; reboot to apply. */
+esp_err_t hap_forget_identity(void);
+
+/** True only while the verified controller is still in the pairing store. */
+bool hap_session_is_admin(const hap_session_t *session);
+bool hap_session_is_verified(const hap_session_t *session);
 
 /**
  * Create a new HAP session for a client connection

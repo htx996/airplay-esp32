@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,21 @@ class WebCopyContractTests(unittest.TestCase):
         cls.network = (ROOT / "data/www/network.html").read_text(encoding="utf-8")
         cls.css = (ROOT / "data/www/app.css").read_text(encoding="utf-8")
         cls.shell = (ROOT / "data/www/shell.js").read_text(encoding="utf-8")
+
+    def _extract_function(self, name: str) -> str:
+        start = self.page.index(f"function {name}(")
+        if self.page[max(0, start - 6) : start] == "async ":
+            start -= 6
+        brace = self.page.index("{", start)
+        depth = 0
+        for index in range(brace, len(self.page)):
+            if self.page[index] == "{":
+                depth += 1
+            elif self.page[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return self.page[start : index + 1]
+        self.fail(f"unterminated JavaScript function: {name}")
 
     def test_portal_preserves_the_custom_single_page_layout(self) -> None:
         self.assertIn("<h1>AirPlay 配置中心</h1>", self.page)
@@ -54,6 +71,115 @@ class WebCopyContractTests(unittest.TestCase):
             self.assertNotIn("https://", text)
         self.assertIn("@media (max-width:640px)", self.page)
         self.assertIn(".top-grid{grid-template-columns:1fr}", self.page)
+
+    def test_top_settings_layout_scales_without_a_tall_right_column(self) -> None:
+        self.assertIn("grid-template-columns:minmax(0,1fr)", self.page)
+        self.assertIn(".wifi-form-grid{", self.page)
+        self.assertIn(".device-settings-grid{", self.page)
+        self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))", self.page)
+        self.assertIn('<div class="device-settings-grid">', self.page)
+        self.assertIn(
+            ".wifi-form-grid,.wifi-form-grid.show-connect-action,.device-settings-grid{grid-template-columns:1fr}",
+            self.page,
+        )
+        for control_id in (
+            "dev-name",
+            "airplay-mode",
+            "sendspin-enable",
+            "audio-channel-mode",
+            "led-brightness",
+            "airplay-metadata-enabled",
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertIn(f'id="{control_id}"', self.page)
+
+    def test_wifi_connect_action_is_hidden_until_credentials_change(self) -> None:
+        self.assertIn('id="wifi-connect-btn" hidden', self.page)
+        self.assertIn("function showWiFiConnectAction()", self.page)
+        self.assertIn("showWiFiConnectAction();", self.page)
+        self.assertIn(".wifi-form-grid.show-connect-action{", self.page)
+        self.assertIn("passwordInput.value = '';", self.page)
+
+    def test_persistent_save_actions_appear_only_after_edits(self) -> None:
+        self.assertIn('id="device-name-save-btn" hidden', self.page)
+        self.assertIn('id="gpio-save-btn" hidden', self.page)
+        self.assertIn("[hidden]{display:none!important}", self.page)
+        self.assertIn("max-width:640px", self.page)
+        self.assertIn("function updateNameSaveAction()", self.page)
+        self.assertIn("function updateGPIOSaveAction()", self.page)
+
+    def test_dirty_state_predicates_execute_for_edit_and_revert(self) -> None:
+        runtime = shutil.which("bun")
+        if runtime is None:
+            self.skipTest("bun is required for JavaScript predicate checks")
+
+        source = "\n".join(
+            self._extract_function(name)
+            for name in (
+                "isWiFiConnectActionDirty",
+                "isDeviceNameActionDirty",
+                "isGPIOValueDirty",
+            )
+        )
+        probe = source + """
+const checks = [
+  isWiFiConnectActionDirty('Apple', 'Apple', '') === false,
+  isWiFiConnectActionDirty('Other', 'Apple', '') === true,
+  isWiFiConnectActionDirty('Apple', 'Apple', 'secret') === true,
+  isDeviceNameActionDirty('哈曼卡顿', '哈曼卡顿') === false,
+  isDeviceNameActionDirty('哈曼卡顿测试', '哈曼卡顿') === true,
+  isGPIOValueDirty('GPIO8', 'GPIO8') === false,
+  isGPIOValueDirty('GPIO9', 'GPIO8') === true,
+];
+if (checks.some((value) => !value)) process.exit(1);
+"""
+        subprocess.run(
+            [runtime, "-e", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_wifi_success_establishes_a_clean_post_save_baseline(self) -> None:
+        runtime = shutil.which("bun")
+        if runtime is None:
+            self.skipTest("bun is required for JavaScript save-flow checks")
+
+        source = "\n".join(
+            self._extract_function(name)
+            for name in (
+                "setWiFiConnectActionVisible",
+                "isWiFiConnectActionDirty",
+                "showWiFiConnectAction",
+                "saveWiFi",
+            )
+        )
+        probe = source + """
+const elements = {
+  'wifi-ssid': {value: 'Other', dataset: {loadedSsid: 'Apple'}},
+  'wifi-pass': {value: 'secret'},
+  'wifi-connect-btn': {hidden: false},
+};
+const grid = {classList: {active: true, toggle: function(_name, value) { this.active = value; }}};
+globalThis.document = {
+  getElementById: (id) => elements[id],
+  querySelector: (selector) => selector === '.wifi-form-grid' ? grid : null,
+};
+globalThis.fetch = async () => ({json: async () => ({success: true})});
+globalThis.msg = () => {};
+await saveWiFi();
+const clean = elements['wifi-ssid'].dataset.loadedSsid === 'Other' &&
+  elements['wifi-pass'].value === '' &&
+  elements['wifi-connect-btn'].hidden === true &&
+  grid.classList.active === false;
+if (!clean) process.exit(1);
+"""
+        subprocess.run(
+            [runtime, "-e", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 if __name__ == "__main__":

@@ -81,8 +81,9 @@ class RealtimeAudioResilienceContractTests(unittest.TestCase):
 
     def test_replacement_waits_for_old_client_cleanup_before_starting(self) -> None:
         server = read("main/rtsp/rtsp_server.c")
-        signal = server.index("signal_old_client_stop(current_slot)")
-        wait = server.index("wait_for_client_task_stopped(current_slot", signal)
+        claim = server.index("bool rtsp_server_claim_audio(")
+        signal = server.index("signal_old_client_stop(old_slot)", claim)
+        wait = server.index("wait_for_client_task_stopped(old_slot", signal)
         create = server.index("xTaskCreate(client_task", wait)
         self.assertLess(signal, wait)
         self.assertLess(wait, create)

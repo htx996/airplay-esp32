@@ -9,7 +9,9 @@
 #include <string.h>
 
 #include "hap.h"
+#include "ap2_pairings.h"
 #include "mdns_airplay.h"
+#include "airplay_model.h"
 #include "rtsp_handlers.h"
 #include "rtsp_server.h"
 #include "wifi.h"
@@ -39,10 +41,6 @@ static const char *TAG = "mdns_airplay";
 // all types advertised so toggling the setting takes effect without restarting.
 #define AIRPLAY_METADATA_TYPES "0,1,2"
 
-// Model identifier - AudioAccessory for speaker appearance
-// AppleTV3,2 = Apple TV, AudioAccessory1,1 = HomePod (speaker)
-#define AIRPLAY_MODEL "AudioAccessory1,1"
-
 static void format_raop_service_name(char *service_name, size_t len,
                                      const char *device_name) {
   uint8_t mac[6];
@@ -63,6 +61,7 @@ void mdns_airplay_init(void) {
   char features_str[32];
   char service_name[80];
   char pk_str[65]; // 32 bytes = 64 hex chars + null
+  char flags_str[16];
   char device_name[65];
   char hostname[MDNS_HOSTNAME_MAX_LEN + 1];
 
@@ -105,6 +104,8 @@ void mdns_airplay_init(void) {
   }
 
   const bool airplay_v1 = settings_airplay_v1();
+  snprintf(flags_str, sizeof(flags_str), "0x%X",
+           4u | (ap2_pairings_has_admin() ? 0x400u : 0u));
 
   if (!airplay_v1) {
     // ========================================
@@ -114,10 +115,20 @@ void mdns_airplay_init(void) {
     mdns_txt_item_t airplay_txt[] = {
         {"deviceid", device_id},
         {"features", features_str},
-        {"flags", AIRPLAY_FLAGS},
-        {"model", AIRPLAY_MODEL},
+        {"flags", flags_str},
+        {"model", AIRPLAY_MODEL_ID},
         {"pk", pk_str},
-        {"pi", "00000000-0000-0000-0000-000000000000"}, // Pairing identity UUID
+        {"pi", hap_get_pairing_id()},
+        {"psi", hap_get_session_id()},
+        {"gid", hap_get_pairing_id()},
+        {"igl", "0"},
+        {"isGroupLeader", "0"},
+        {"gcgl", "0"},
+        {"rsf", "0x0"},
+        {"manufacturer", "Espressif"},
+        {"serialNumber", device_id},
+        {"fv", esp_app_get_description()->version},
+        {"protovers", "1.1"},
         {"srcvers", AIRPLAY_SOURCE_VERSION},
         {"vv", AIRPLAY_PROTOCOL_VERSION},
         {"acl", "0"},
@@ -171,7 +182,7 @@ void mdns_airplay_init(void) {
     // AirPlay 2 FairPlay/MFi-SAP. ek=1 advertises that an RSA-encrypted key
     // can be supplied via SDP rsaaeskey: at ANNOUNCE time.
     mdns_txt_item_t raop_txt[] = {
-        {"am", AIRPLAY_MODEL},
+        {"am", AIRPLAY_MODEL_ID},
         {"cn", "0,1,2,3"},              // Audio codecs: PCM, ALAC, AAC, AAC-ELD
         {"da", "true"},                 // Digest auth
         {"ek", "1"},                    // Encryption key available (RSA)
@@ -179,7 +190,7 @@ void mdns_airplay_init(void) {
         {"ft", features_str},           // Features (same as airplay)
         {"md", AIRPLAY_METADATA_TYPES}, // Metadata types
         {"pk", pk_str},                 // Public key
-        {"sf", AIRPLAY_FLAGS},          // Status flags
+        {"sf", flags_str},              // Status flags
         {"tp", "UDP"},                  // Transport protocol
         {"vn", "65537"},                // Version number
         {"vs", AIRPLAY_SOURCE_VERSION},
@@ -195,6 +206,25 @@ void mdns_airplay_init(void) {
   }
   ESP_LOGI(TAG, "_raop._tcp advertised on port %d (AirPlay %s)",
            airplay_rtsp_port(), airplay_v1 ? "1" : "2");
+}
+
+esp_err_t mdns_airplay_update_homekit(void) {
+  if (settings_airplay_v1()) return ESP_OK;
+  char flags[16];
+  snprintf(flags, sizeof(flags), "0x%X",
+           4u | (ap2_pairings_has_admin() ? 0x400u : 0u));
+  esp_err_t err = mdns_service_txt_item_set("_airplay", "_tcp", "flags", flags);
+  if (err != ESP_OK) return err;
+  return mdns_service_txt_item_set("_raop", "_tcp", "sf", flags);
+}
+
+esp_err_t mdns_airplay_update_group(const char *group_id, bool has_leader) {
+  if (settings_airplay_v1()) return ESP_OK;
+  const char *id = group_id && group_id[0] ? group_id : hap_get_pairing_id();
+  esp_err_t err = mdns_service_txt_item_set("_airplay", "_tcp", "gid", id);
+  if (err != ESP_OK) return err;
+  return mdns_service_txt_item_set("_airplay", "_tcp", "gcgl",
+                                   has_leader ? "1" : "0");
 }
 
 esp_err_t mdns_airplay_update_name(const char *device_name) {

@@ -15,6 +15,7 @@ continue to apply.
 | Resampler by David Bryant | `components/audio-resampler` | BSD-3-Clause |
 | TinyUSB descriptors by Ha Thach, adapted | `main/usb/usb_descriptors.c` | MIT |
 | TinyUSB configuration from Espressif, adapted | `main/usb/tusb_config.h` | Apache-2.0 |
+| [Kristian8606/airplay-esp32](https://github.com/Kristian8606/airplay-esp32) HomeKit pairing store, adapted | `main/hap/ap2_pairings.h`, `main/hap/hap_pairings.c` | Apache-2.0 |
 
 Every other C and header file in `main/` and `components/` carries an SPDX
 header identifying it as GPL-3.0-or-later.

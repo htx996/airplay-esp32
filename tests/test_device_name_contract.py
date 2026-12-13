@@ -65,6 +65,8 @@ class DeviceNameContractTests(unittest.TestCase):
                     str(temp),
                     "-I",
                     str(ROOT / "main/plist"),
+                    "-I",
+                    str(ROOT / "main/network"),
                     str(ROOT / "main/plist/bplist_builder.c"),
                     str(temp / "harness.c"),
                     "-o",

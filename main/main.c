@@ -126,7 +126,13 @@ static void start_airplay_services(void) {
       return;
     }
 
-    ESP_ERROR_CHECK(hap_init());
+    err = hap_init();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "HAP initialization failed; AirPlay stays stopped so the "
+                    "device can be recovered through its web interface: %s",
+               esp_err_to_name(err));
+      return;
+    }
     ESP_ERROR_CHECK(audio_receiver_init());
     ESP_ERROR_CHECK(ensure_audio_output());
     mdns_airplay_init();

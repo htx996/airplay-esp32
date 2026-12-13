@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "hap.h"
+#include "ap2_pairings.h"
 #include "hap_internal.h"
 #include "tlv8.h"
 
@@ -82,6 +83,8 @@ esp_err_t hap_pair_verify_m1(hap_session_t *session, const uint8_t *input,
   }
 
   memcpy(session->client_public_key, client_pk, HAP_X25519_KEY_SIZE);
+  session->controller_verified = false;
+  session->controller_id_len = 0;
 
   if (crypto_scalarmult(session->shared_secret, session->session_secret_key,
                         session->client_public_key) != 0) {
@@ -89,12 +92,8 @@ esp_err_t hap_pair_verify_m1(hap_session_t *session, const uint8_t *input,
     return ESP_FAIL;
   }
 
-  uint8_t mac[6];
-  esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  char device_id[18];
-  snprintf(device_id, sizeof(device_id), "%02X:%02X:%02X:%02X:%02X:%02X",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  size_t device_id_len = 17;
+  const char *device_id = hap_get_pairing_id();
+  const size_t device_id_len = strlen(device_id);
 
   uint8_t accessory_info[128];
   size_t accessory_info_len = 0;
@@ -179,6 +178,36 @@ esp_err_t hap_pair_verify_m3(hap_session_t *session, const uint8_t *input,
     tlv8_encode_byte(&enc, TLV_TYPE_ERROR, TLV_ERROR_AUTHENTICATION);
     *output_len = tlv8_encoder_size(&enc);
     return ESP_ERR_INVALID_STATE;
+  }
+
+  // A Home controller must prove ownership of the key saved at enrollment.
+  // Unknown clients retain the receiver's open AirPlay access (acl=0).
+  uint8_t controller_id[64], controller_signature[crypto_sign_BYTES];
+  uint8_t controller_key[32], signed_data[32 + 64 + 32];
+  size_t id_len = 0, signature_len = 0;
+  if (tlv8_decode_concat(decrypted, (size_t)decrypted_len,
+                          TLV_TYPE_IDENTIFIER, controller_id,
+                          sizeof(controller_id), &id_len) &&
+      id_len > 0 &&
+      ap2_pairings_find(controller_id, id_len, controller_key, NULL)) {
+    if (!tlv8_decode_concat(decrypted, (size_t)decrypted_len,
+                            TLV_TYPE_SIGNATURE, controller_signature,
+                            sizeof(controller_signature), &signature_len) ||
+        signature_len != sizeof(controller_signature)) {
+      return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(signed_data, session->client_public_key, 32);
+    memcpy(signed_data + 32, controller_id, id_len);
+    memcpy(signed_data + 32 + id_len, session->session_public_key, 32);
+    if (crypto_sign_verify_detached(controller_signature, signed_data,
+                                    64 + id_len, controller_key) != 0) {
+      ESP_LOGW(TAG, "Paired Home controller signature rejected");
+      return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(session->controller_id, controller_id, id_len);
+    session->controller_id_len = id_len;
+    memcpy(session->controller_key, controller_key, sizeof(controller_key));
+    session->controller_verified = true;
   }
 
   hap_hkdf_sha512((uint8_t *)"Control-Salt", 12, session->shared_secret,

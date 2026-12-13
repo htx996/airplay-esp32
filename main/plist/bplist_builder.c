@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "audio_stream.h"
+#include "airplay_model.h"
 #include "plist.h"
 
 /* No terminator. */
@@ -550,19 +551,23 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
   return pos;
 }
 
-size_t bplist_build_info_response(uint8_t *out, size_t capacity,
+size_t bplist_build_info_response_ex(uint8_t *out, size_t capacity,
                                   const char *device_id,
                                   const char *device_name,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
-                                  int64_t protocol_version) {
-  if (!out || !device_id || !device_name || !public_key ||
+                                  int64_t protocol_version,
+                                  const char *pairing_id,
+                                  uint32_t status_flags,
+                                  const char *firmware_revision) {
+  if (!out || !device_id || !device_name || !public_key || !pairing_id ||
+      !firmware_revision ||
       public_key_len == 0 || capacity < 512) {
     return 0;
   }
 
   size_t pos = 0;
-  size_t offsets[39];
+  size_t offsets[45];
   size_t obj = 0;
 
 #define ADD_OFFSET()                                   \
@@ -600,7 +605,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 5: model
-  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory5,1")) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, AIRPLAY_MODEL_ID)) {
     return 0;
   }
   ADD_OFFSET(); // 6: "protovers"
@@ -632,7 +637,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 13: statusFlags value
-  if (!bplist_write_int(out, capacity, &pos, 4)) {
+  if (!bplist_write_int(out, capacity, &pos, status_flags)) {
     return 0;
   }
   ADD_OFFSET(); // 14: "pk"
@@ -648,8 +653,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 17: pairing identifier
-  if (!bplist_write_ascii_string(out, capacity, &pos,
-                                 "00000000-0000-0000-0000-000000000000")) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, pairing_id)) {
     return 0;
   }
   ADD_OFFSET(); // 18: "name"
@@ -750,11 +754,25 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
       return 0;
     }
   }
-  ADD_OFFSET(); // 38: top-level info dict
+  ADD_OFFSET(); // 38: manufacturer
+  if (!bplist_write_ascii_string(out, capacity, &pos, "manufacturer")) return 0;
+  ADD_OFFSET(); // 39
+  if (!bplist_write_ascii_string(out, capacity, &pos, "Espressif")) return 0;
+  ADD_OFFSET(); // 40: serial number
+  if (!bplist_write_ascii_string(out, capacity, &pos, "serialNumber")) return 0;
+  ADD_OFFSET(); // 41
+  if (!bplist_write_ascii_string(out, capacity, &pos, device_id)) return 0;
+  ADD_OFFSET(); // 42: firmware revision
+  if (!bplist_write_ascii_string(out, capacity, &pos, "fv")) return 0;
+  ADD_OFFSET(); // 43
+  if (!bplist_write_ascii_string(out, capacity, &pos, firmware_revision)) return 0;
+  ADD_OFFSET(); // 44: top-level info dict
   {
-    const uint8_t keys[] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 28};
-    const uint8_t values[] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 27, 37};
-    if (!bplist_write_dict(out, capacity, &pos, keys, values, 12)) {
+    const uint8_t keys[] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 28,
+                            38, 40, 42};
+    const uint8_t values[] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 27, 37,
+                              39, 41, 43};
+    if (!bplist_write_dict(out, capacity, &pos, keys, values, 15)) {
       return 0;
     }
   }
@@ -762,9 +780,52 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
 #undef ADD_OFFSET
 
   if (obj != sizeof(offsets) / sizeof(offsets[0]) ||
-      !bplist_finish(out, capacity, &pos, offsets, obj, 38)) {
+      !bplist_finish(out, capacity, &pos, offsets, obj, 44)) {
     return 0;
   }
 
+  return pos;
+}
+
+size_t bplist_build_info_response(uint8_t *out, size_t capacity,
+                                  const char *device_id,
+                                  const char *device_name,
+                                  const uint8_t *public_key,
+                                  size_t public_key_len, uint64_t features,
+                                  int64_t protocol_version) {
+  return bplist_build_info_response_ex(
+      out, capacity, device_id, device_name, public_key, public_key_len,
+      features, protocol_version, "00000000-0000-0000-0000-000000000000", 4,
+      "unknown");
+}
+
+size_t bplist_build_homekit_configure(uint8_t *out, size_t capacity,
+                                      const char *pairing_id,
+                                      const uint8_t public_key[32],
+                                      const char *device_name,
+                                      bool paired) {
+  if (!out || !pairing_id || !public_key || !device_name || capacity < 128) {
+    return 0;
+  }
+  size_t offsets[12], pos = 8, count = 0;
+  memcpy(out, BPLIST_MAGIC, 8);
+#define WRITE_OBJECT(call) do { offsets[count++] = pos; if (!(call)) return 0; } while (0)
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, "Identifier"));
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, pairing_id));
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, "PublicKey"));
+  WRITE_OBJECT(bplist_write_data(out, capacity, &pos, public_key, 32));
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, "Device_Name"));
+  WRITE_OBJECT(bplist_write_utf8_string(out, capacity, &pos, device_name));
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, "Enable_HK_Access_Control"));
+  WRITE_OBJECT(bplist_has_room(pos, 1, capacity) &&
+               (out[pos++] = paired ? 0x09 : 0x08, true));
+  WRITE_OBJECT(bplist_write_ascii_string(out, capacity, &pos, "Access_Control_Level"));
+  WRITE_OBJECT(bplist_write_int(out, capacity, &pos, 0));
+  offsets[count++] = pos;
+  const uint8_t keys[] = {0, 2, 4, 6, 8};
+  const uint8_t values[] = {1, 3, 5, 7, 9};
+  if (!bplist_write_dict(out, capacity, &pos, keys, values, 5) ||
+      !bplist_finish(out, capacity, &pos, offsets, count, 10)) return 0;
+#undef WRITE_OBJECT
   return pos;
 }

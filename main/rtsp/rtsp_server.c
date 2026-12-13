@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 #include "rtsp_conn.h"
 #include "rtsp_crypto.h"
@@ -29,6 +30,7 @@
 #include "playback_events.h"
 #include "settings.h"
 #include "dacp_client.h"
+#include "mdns_airplay.h"
 
 static const char *TAG = "rtsp_server";
 
@@ -38,6 +40,7 @@ static const char *TAG = "rtsp_server";
 #define CLIENT_STACK_SIZE 8192
 #define SERVER_STACK_SIZE 4096
 #define CLIENT_STOP_WAIT_TICKS 60
+#define CLIENT_SLOTS 4
 #define CLIENT_DIAG_INTERVAL_TICKS pdMS_TO_TICKS(30000)
 
 static int server_socket = -1;
@@ -57,8 +60,9 @@ typedef struct {
   volatile bool is_old; // Marked as old client being killed
 } client_slot_t;
 
-static client_slot_t clients[2] = {0}; // Current and old
-static int current_slot = 0;
+static client_slot_t clients[CLIENT_SLOTS] = {0};
+static int current_slot = -1; // Audio owner; control-only sessions never own it.
+static SemaphoreHandle_t claim_lock;
 
 // Flag set by the play/pause button to tell the grace period loop
 // to send a DACP resume command and keep waiting for reconnect.
@@ -76,6 +80,7 @@ static void report_client_task_health(TickType_t *next_diag_tick) {
 
 // Public API for volume control
 void airplay_set_volume(float volume_db) {
+  if (current_slot < 0) return;
   client_slot_t *c = &clients[current_slot];
   if (c->conn && !c->is_old) {
     rtsp_conn_set_volume(c->conn, volume_db);
@@ -83,6 +88,7 @@ void airplay_set_volume(float volume_db) {
 }
 
 int32_t airplay_get_volume_q15(void) {
+  if (current_slot < 0) return 16384;
   client_slot_t *c = &clients[current_slot];
   if (c->conn && !c->is_old) {
     return rtsp_conn_get_volume_q15(c->conn);
@@ -291,17 +297,15 @@ cleanup:
   close(slot->socket);
   slot->socket = -1;
 
-  // Immediate: stop audio and NTP
-  audio_receiver_stop();
-  if (!slot->is_old) {
-    // The socket is gone, so the claim on the audio path goes with it. The DACP
-    // grace period below only decides when to report a disconnect. A replaced
-    // connection releases nothing: is_old is set before the replacement is
-    // accepted, so its SETUP already owns the claim.
+  const bool owned_audio = current_slot == slot_idx;
+  if (owned_audio) {
+    audio_receiver_stop();
     audio_receiver_end_session();
+    audio_output_flush();
+    ntp_clock_stop();
+    ptp_clock_clear();
+    settings_persist_volume();
   }
-  audio_output_flush();
-  ntp_clock_stop();
 
   bool has_dacp_remote = conn && conn->protocol_version == 1 &&
                          conn->dacp_id[0] != '\0' &&
@@ -310,7 +314,10 @@ cleanup:
   // iOS v1 pause handling needs DACP to distinguish pause from disconnect.
   // Third-party RAOP clients often have no DACP remote; disconnect them
   // immediately instead of delaying slot cleanup with an iOS-only grace path.
-  if (has_dacp_remote) {
+  if (!owned_audio) {
+    // Home hub and pairing/control connections have no claim on audio, PTP,
+    // DACP, or playback state. Their event port is still closed below.
+  } else if (has_dacp_remote) {
     if (!slot->should_stop) {
       s_resume_requested = false;
       playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_PAUSED,
@@ -377,23 +384,16 @@ cleanup:
       playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_DISCONNECTED,
                            NULL);
     }
-  } else {
+  } else if (owned_audio) {
     // v2 / unknown — no grace period, clear immediately.
     dacp_clear_session();
     playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_DISCONNECTED,
                          NULL);
   }
 
-  // When being replaced by a new client (is_old), skip global state changes —
-  // the new session's SETUP already manages PTP and the event port task.
-  if (!slot->is_old) {
-    ptp_clock_init(); // Restart PTP (stopped during v1 SETUP to free sockets)
-    rtsp_stop_event_port_task();
-  } else if (rtsp_event_port_listen_socket() >= 0 &&
-             rtsp_event_port_listen_socket() == conn->event_socket) {
-    // Old task still using our socket — stop it before closing
-    rtsp_stop_event_port_task();
-  }
+  if (owned_audio && !slot->is_old)
+    ptp_clock_init(); // Restart PTP (stopped during v1 SETUP)
+  rtsp_stop_event_port_task(conn);
 
   if (conn->event_socket >= 0) {
     close(conn->event_socket);
@@ -402,6 +402,12 @@ cleanup:
 
   rtsp_conn_cleanup(conn);
   rtsp_conn_free(conn);
+
+  if (owned_audio && current_slot == slot_idx) current_slot = -1;
+  if (owned_audio) {
+    (void)mdns_airplay_update_homekit();
+    (void)mdns_airplay_update_group(NULL, false);
+  }
 
   slot->conn = NULL;
   slot->socket = -1;
@@ -437,6 +443,28 @@ static bool wait_for_client_task_stopped(int slot_idx, int timeout_ticks) {
   return clients[slot_idx].task == NULL;
 }
 
+bool rtsp_server_claim_audio(rtsp_conn_t *conn) {
+  if (!conn || !claim_lock ||
+      xSemaphoreTake(claim_lock, pdMS_TO_TICKS(4000)) != pdTRUE) return false;
+  int new_slot = -1;
+  for (int i = 0; i < CLIENT_SLOTS; ++i) {
+    if (clients[i].conn == conn) { new_slot = i; break; }
+  }
+  bool ok = new_slot >= 0;
+  if (ok && current_slot >= 0 && current_slot != new_slot) {
+    int old_slot = current_slot;
+    signal_old_client_stop(old_slot);
+    ok = wait_for_client_task_stopped(old_slot, CLIENT_STOP_WAIT_TICKS);
+  }
+  if (ok) {
+    current_slot = new_slot;
+    (void)mdns_airplay_update_homekit();
+    (void)mdns_airplay_update_group(conn->group_id, conn->group_has_leader);
+  }
+  xSemaphoreGive(claim_lock);
+  return ok;
+}
+
 static void server_task(void *pvParameters) {
   (void)pvParameters;
 
@@ -444,13 +472,14 @@ static void server_task(void *pvParameters) {
   socklen_t client_addr_len = sizeof(client_addr);
 
   // Initialize slots
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < CLIENT_SLOTS; i++) {
     clients[i].socket = -1;
     clients[i].conn = NULL;
     clients[i].task = NULL;
     clients[i].should_stop = false;
     clients[i].is_old = false;
   }
+  current_slot = -1;
 
   server_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (server_socket < 0) {
@@ -502,30 +531,12 @@ static void server_task(void *pvParameters) {
 
     ESP_LOGI(TAG, "New client connected");
 
-    // Find slot for new client (alternate between 0 and 1)
-    int new_slot = 1 - current_slot;
-
-    // A slot can still be winding down after a rapid reconnect. Do not reuse
-    // it until cleanup has released all per-session resources.
-    if (clients[new_slot].task != NULL) {
-      clients[new_slot].should_stop = true;
-      if (clients[new_slot].socket >= 0) {
-        shutdown(clients[new_slot].socket, SHUT_RDWR);
-      }
-      if (!wait_for_client_task_stopped(new_slot, CLIENT_STOP_WAIT_TICKS)) {
-        ESP_LOGE(TAG, "Slot %d task did not exit in time", new_slot);
-        close(new_socket);
-        continue;
-      }
+    int new_slot = -1;
+    for (int i = 0; i < CLIENT_SLOTS; ++i) {
+      if (clients[i].task == NULL) { new_slot = i; break; }
     }
-
-    // The receiver, decoder, clocks, and event port are global. Starting a
-    // replacement before the old client finishes cleanup lets the old task
-    // stop/free resources that the new task has just started using.
-    signal_old_client_stop(current_slot);
-    if (!wait_for_client_task_stopped(current_slot,
-                                      CLIENT_STOP_WAIT_TICKS)) {
-      ESP_LOGE(TAG, "Current client task did not exit in time");
+    if (new_slot < 0) {
+      ESP_LOGW(TAG, "All RTSP slots occupied");
       close(new_socket);
       continue;
     }
@@ -535,7 +546,6 @@ static void server_task(void *pvParameters) {
     clients[new_slot].should_stop = false;
     clients[new_slot].is_old = false;
 
-    // The previous owner of the global audio state is now fully stopped.
     clients[new_slot].task = NULL;
     BaseType_t task_ret =
         xTaskCreate(client_task, "rtsp_client", CLIENT_STACK_SIZE,
@@ -544,13 +554,11 @@ static void server_task(void *pvParameters) {
       ESP_LOGE(TAG, "Failed to create client task");
       close(new_socket);
       clients[new_slot].socket = -1;
-    } else {
-      current_slot = new_slot;
     }
   }
 
   // Stop all clients
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < CLIENT_SLOTS; i++) {
     if (clients[i].task != NULL) {
       clients[i].should_stop = true;
       if (clients[i].socket >= 0) {
@@ -593,6 +601,9 @@ esp_err_t rtsp_server_start(void) {
   // of a second; a sender waiting on its OPTIONS response gives up before
   // that. Do it before the listener exists so it cannot land mid-request.
   rsa_init();
+
+  if (!claim_lock) claim_lock = xSemaphoreCreateMutex();
+  if (!claim_lock) return ESP_ERR_NO_MEM;
 
   BaseType_t task_ret =
       xTaskCreate(server_task, "rtsp_server", SERVER_STACK_SIZE, NULL, 5,

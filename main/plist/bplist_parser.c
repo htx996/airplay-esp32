@@ -44,8 +44,14 @@ static bool bplist_parse_trailer(const uint8_t *plist, size_t plist_len,
   *top_object = read_be_int(trailer + 16, 8);
   *offset_table_offset = read_be_int(trailer + 24, 8);
 
-  return (*offset_size > 0 && *offset_size <= 8 && *ref_size > 0 &&
-          *ref_size <= 8 && *offset_table_offset < plist_len);
+  // Every object lookup dereferences the offset table. Reject a malformed
+  // trailer before any caller can use an out-of-bounds object reference.
+  if (*offset_size == 0 || *offset_size > 8 || *ref_size == 0 ||
+      *ref_size > 8 || *offset_table_offset > plist_len - 32 ||
+      *num_objects == 0 || *top_object >= *num_objects) {
+    return false;
+  }
+  return *num_objects <= (plist_len - 32 - *offset_table_offset) / *offset_size;
 }
 
 static uint64_t bplist_get_offset(const uint8_t *plist,
@@ -58,7 +64,7 @@ static uint64_t bplist_get_offset(const uint8_t *plist,
 static bool bplist_read_string(const uint8_t *plist, size_t plist_len,
                                uint64_t offset, char *out,
                                size_t out_capacity) {
-  if (offset >= plist_len) {
+  if (!out || out_capacity == 0 || offset >= plist_len) {
     return false;
   }
 
@@ -93,19 +99,39 @@ static bool bplist_read_string(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_UNICODE) {
-    size_t bytes = len * 2;
-    if (pos + bytes > plist_len || len >= out_capacity) {
+    if (len > (plist_len - pos) / 2) {
       return false;
     }
+    size_t written = 0;
     for (size_t i = 0; i < len; i++) {
       uint16_t code =
           (uint16_t)(plist[pos + i * 2] << 8) | plist[pos + i * 2 + 1];
-      if (code > 0x7F) {
+      uint32_t cp = code;
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        if (++i >= len) return false;
+        uint16_t low = (uint16_t)(plist[pos + i * 2] << 8) |
+                       plist[pos + i * 2 + 1];
+        if (low < 0xDC00 || low > 0xDFFF) return false;
+        cp = 0x10000u + ((uint32_t)(code - 0xD800) << 10) +
+             (low - 0xDC00);
+      } else if (code >= 0xDC00 && code <= 0xDFFF) {
         return false;
       }
-      out[i] = (char)code;
+      size_t need = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      if (need >= out_capacity - written) return false;
+      if (need == 1) out[written++] = (char)cp;
+      else {
+        if (need == 4) out[written++] = (char)(0xF0 | (cp >> 18));
+        if (need >= 3) out[written++] = (char)((need == 4 ? 0x80 : 0xE0) |
+                                               ((cp >> 12) &
+                                                (need == 4 ? 0x3F : 0x0F)));
+        if (need >= 2) out[written++] = (char)((need == 2 ? 0xC0 : 0x80) |
+                                               ((cp >> 6) &
+                                                (need == 2 ? 0x1F : 0x3F)));
+        out[written++] = (char)(0x80 | (cp & 0x3F));
+      }
     }
-    out[len] = '\0';
+    out[written] = '\0';
     return true;
   }
 
@@ -244,6 +270,11 @@ static bool bplist_read_int(const uint8_t *plist, size_t plist_len,
 
   uint8_t marker = plist[offset];
   uint8_t type = marker & 0xF0;
+
+  if (marker == 0x08 || marker == 0x09) {
+    *out = marker == 0x09;
+    return true;
+  }
 
   if (type == BPLIST_INT) {
     size_t len = 1 << (marker & 0x0F);
@@ -574,6 +605,68 @@ bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
   }
 
   return false;
+}
+
+static bool bplist_find_int_recursive(const uint8_t *plist, size_t plist_len,
+                                      uint64_t obj_idx, uint64_t num_objects,
+                                      uint64_t offset_table_offset,
+                                      uint8_t offset_size, uint8_t ref_size,
+                                      const char *key, int64_t *out,
+                                      unsigned depth) {
+  if (depth > 10 || obj_idx >= num_objects) return false;
+  uint64_t offset = bplist_get_offset(plist, offset_table_offset,
+                                      offset_size, obj_idx);
+  if (offset >= plist_len) return false;
+  uint8_t type = plist[offset] & 0xF0;
+  if (type != BPLIST_DICT && type != BPLIST_ARRAY && type != BPLIST_SET)
+    return false;
+  size_t count = 0, header_len = 0;
+  if (!bplist_parse_count(plist, plist_len, offset, &count, &header_len))
+    return false;
+  size_t pos = (size_t)offset + header_len;
+  size_t refs = type == BPLIST_DICT ? 2 : 1;
+  if (pos > plist_len || count > (plist_len - pos) / ref_size / refs)
+    return false;
+  const uint8_t *values = plist + pos +
+      (type == BPLIST_DICT ? count * ref_size : 0);
+  if (type == BPLIST_DICT) {
+    for (size_t i = 0; i < count; ++i) {
+      uint64_t key_idx = read_be_int(plist + pos + i * ref_size, ref_size);
+      if (key_idx >= num_objects) continue;
+      uint64_t key_offset = bplist_get_offset(plist, offset_table_offset,
+                                             offset_size, key_idx);
+      char found_key[64];
+      if (bplist_read_string(plist, plist_len, key_offset, found_key,
+                             sizeof(found_key)) && strcmp(found_key, key) == 0) {
+        uint64_t value_idx = read_be_int(values + i * ref_size, ref_size);
+        if (value_idx >= num_objects) return false;
+        uint64_t value_offset = bplist_get_offset(plist, offset_table_offset,
+                                                 offset_size, value_idx);
+        return bplist_read_int(plist, plist_len, value_offset, out);
+      }
+    }
+  }
+  for (size_t i = 0; i < count; ++i) {
+    uint64_t value_idx = read_be_int(values + i * ref_size, ref_size);
+    if (bplist_find_int_recursive(plist, plist_len, value_idx, num_objects,
+                                  offset_table_offset, offset_size, ref_size,
+                                  key, out, depth + 1)) return true;
+  }
+  return false;
+}
+
+bool bplist_find_int_deep(const uint8_t *plist, size_t plist_len,
+                          const char *key, int64_t *out_value) {
+  if (!plist || !key || !out_value || plist_len < 40 ||
+      memcmp(plist, "bplist00", 8) != 0) return false;
+  uint8_t offset_size = 0, ref_size = 0;
+  uint64_t num_objects = 0, top_object = 0, table_offset = 0;
+  if (!bplist_parse_trailer(plist, plist_len, &offset_size, &ref_size,
+                            &num_objects, &top_object, &table_offset))
+    return false;
+  return bplist_find_int_recursive(plist, plist_len, top_object, num_objects,
+                                    table_offset, offset_size, ref_size,
+                                    key, out_value, 0);
 }
 
 bool bplist_find_real(const uint8_t *plist, size_t plist_len, const char *key,

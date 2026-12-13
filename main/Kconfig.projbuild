@@ -1,4 +1,12 @@
 menu "Airplay ESP Configuration"
+    config AIRPLAY_HOMEKIT_SPEAKER_MODEL
+        bool "Advertise as an Apple Home compatible AirPlay speaker"
+        default y
+        help
+            Apple Home Add Accessory requires the generic AirPlay speaker
+            model. Disable this only to retain the previous HomePod icon;
+            that model may not be offered for enrollment in Apple Home.
+
     # Board configuration is now in components/boards/Kconfig.projbuild
     
     menu "LED Configuration"

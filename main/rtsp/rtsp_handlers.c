@@ -14,7 +14,9 @@
 #include <unistd.h>
 
 #include "esp_log.h"
+#include "esp_app_desc.h"
 #include "esp_mac.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sodium.h"
@@ -27,11 +29,15 @@
 #include "dac.h"
 #endif
 #include "hap.h"
+#include "ap2_pairings.h"
+#include "mdns_airplay.h"
+#include "airplay_model.h"
 #include "ntp_clock.h"
 #include "ptp_clock.h"
 #include "plist.h"
 #include "rtsp_fairplay.h"
 #include "rtsp_rsa.h"
+#include "rtsp_server.h"
 #include "settings.h"
 #include "socket_utils.h"
 #include "tlv8.h"
@@ -95,10 +101,6 @@ bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
 // standard AirPlay realtime-stream minimum latency; senders transmit audio
 // ~2 s (88200 samples) ahead of this deadline.
 #define AIRPLAY_RT_LATENCY_DEFAULT_SAMPLES 11025
-static int event_client_socket = -1;
-static int event_listen_socket = -1;
-static TaskHandle_t event_task_handle = NULL;
-static volatile bool event_task_should_stop = false;
 
 static void report_event_task_health(TickType_t *next_diag_tick) {
   TickType_t now = xTaskGetTickCount();
@@ -209,12 +211,12 @@ static bool start_audio_receiver_or_fail(int socket, rtsp_conn_t *conn,
 
 // Event port task - handles AirPlay 2 session persistence
 static void event_port_task(void *pvParameters) {
-  int listen_socket = (int)(intptr_t)pvParameters;
-  event_listen_socket = listen_socket;
+  rtsp_conn_t *conn = pvParameters;
+  int listen_socket = conn->event_socket;
   TickType_t next_diag_tick =
       xTaskGetTickCount() + EVENT_DIAG_INTERVAL_TICKS;
 
-  while (!event_task_should_stop && listen_socket >= 0) {
+  while (!conn->event_task_stop && listen_socket >= 0) {
     report_event_task_health(&next_diag_tick);
     fd_set read_fds;
     FD_ZERO(&read_fds);
@@ -223,12 +225,12 @@ static void event_port_task(void *pvParameters) {
     struct timeval tv = {.tv_sec = 1, .tv_usec = 0};
     int ret = select(listen_socket + 1, &read_fds, NULL, NULL, &tv);
 
-    if (event_task_should_stop) {
+    if (conn->event_task_stop) {
       break;
     }
 
     if (ret < 0) {
-      if (errno != EINTR && !event_task_should_stop) {
+      if (errno != EINTR && !conn->event_task_stop) {
         ESP_LOGE(TAG, "Event port select error: %d", errno);
       }
       break;
@@ -239,7 +241,7 @@ static void event_port_task(void *pvParameters) {
     }
 
     // Check stop flag after select unblocks (shutdown() makes socket readable)
-    if (event_task_should_stop) {
+    if (conn->event_task_stop) {
       break;
     }
 
@@ -249,109 +251,116 @@ static void event_port_task(void *pvParameters) {
       int client =
           accept(listen_socket, (struct sockaddr *)&client_addr, &addr_len);
       if (client < 0) {
-        if (!event_task_should_stop) {
+        if (!conn->event_task_stop) {
           ESP_LOGE(TAG, "Event port accept error: %d", errno);
         }
         break; // Don't continue - socket is likely invalid
       }
 
-      if (event_client_socket >= 0) {
-        close(event_client_socket);
+      if (conn->event_client_socket >= 0) {
+        close(conn->event_client_socket);
       }
-      event_client_socket = client;
+      conn->event_client_socket = client;
       ESP_LOGI(TAG, "Event client connected");
-      playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_CONNECTED,
-                           NULL);
+      bool logged_event_payload = false;
+      if (!conn->remote_only)
+        playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_CONNECTED,
+                             NULL);
 
       // Monitor connection for disconnection
-      while (event_client_socket >= 0 && !event_task_should_stop) {
+      while (conn->event_client_socket >= 0 && !conn->event_task_stop) {
         report_event_task_health(&next_diag_tick);
         fd_set cfds;
         FD_ZERO(&cfds);
-        FD_SET(event_client_socket, &cfds);
+        FD_SET(conn->event_client_socket, &cfds);
         struct timeval ctv = {.tv_sec = 1, .tv_usec = 0};
 
-        ret = select(event_client_socket + 1, &cfds, NULL, NULL, &ctv);
+        ret = select(conn->event_client_socket + 1, &cfds, NULL, NULL, &ctv);
         if (ret < 0) {
           break;
         }
         // Check stop flag after select unblocks
-        if (event_task_should_stop) {
+        if (conn->event_task_stop) {
           break;
         }
-        if (ret > 0 && FD_ISSET(event_client_socket, &cfds)) {
-          char buf[16];
-          ssize_t n = recv(event_client_socket, buf, sizeof(buf), MSG_PEEK);
+        if (ret > 0 && FD_ISSET(conn->event_client_socket, &cfds)) {
+          char buf[256];
+          ssize_t n = recv(conn->event_client_socket, buf, sizeof(buf), 0);
           if (n <= 0) {
-            close(event_client_socket);
-            event_client_socket = -1;
+            ESP_LOGI(TAG, "Event client closed: recv=%d errno=%d",
+                     (int)n, n < 0 ? errno : 0);
+            close(conn->event_client_socket);
+            conn->event_client_socket = -1;
             break;
+          }
+          if (!logged_event_payload) {
+            ESP_LOGI(TAG, "Event client first payload: %d bytes", (int)n);
+            logged_event_payload = true;
           }
         }
       }
     }
   }
 
-  if (event_client_socket >= 0) {
-    close(event_client_socket);
-    event_client_socket = -1;
+  if (conn->event_client_socket >= 0) {
+    close(conn->event_client_socket);
+    conn->event_client_socket = -1;
   }
-  event_listen_socket = -1;
-  event_task_handle = NULL;
-  vTaskDelete(NULL);
+  // The owner deletes this task after receiving the completion semaphore.
+  // No connection fields may be touched after giving it: cleanup can then
+  // safely free conn even if this task has not yet been scheduled again.
+  xSemaphoreGive(conn->event_task_done);
+  for (;;) vTaskDelay(portMAX_DELAY);
 }
 
-static bool event_port_wait_for_task_stopped(int timeout_ticks) {
-  while (event_task_handle != NULL && timeout_ticks-- > 0) {
-    vTaskDelay(pdMS_TO_TICKS(50));
+esp_err_t rtsp_start_event_port_task(rtsp_conn_t *conn) {
+  if (conn->event_task != NULL) {
+    rtsp_stop_event_port_task(conn);
   }
-  return event_task_handle == NULL;
-}
-
-esp_err_t rtsp_start_event_port_task(int listen_socket) {
-  if (event_task_handle != NULL) {
-    rtsp_stop_event_port_task();
-    if (!event_port_wait_for_task_stopped(20)) {
-      ESP_LOGE(TAG, "Previous event port task did not stop");
-      return ESP_ERR_INVALID_STATE;
-    }
-  }
-  event_task_should_stop = false;
-  event_listen_socket = -1;
-  event_task_handle = NULL;
+  conn->event_task_stop = false;
+  conn->event_task_done = xSemaphoreCreateBinary();
+  if (!conn->event_task_done) return ESP_ERR_NO_MEM;
   BaseType_t ret =
       xTaskCreate(event_port_task, "event_port", EVENT_STACK_SIZE,
-                  (void *)(intptr_t)listen_socket, 5, &event_task_handle);
+                  conn, 5, &conn->event_task);
   if (ret != pdPASS) {
-    event_task_handle = NULL;
+    conn->event_task = NULL;
+    vSemaphoreDelete(conn->event_task_done);
+    conn->event_task_done = NULL;
     ESP_LOGE(TAG, "Failed to create event port task");
     return ESP_FAIL;
   }
   return ESP_OK;
 }
 
-int rtsp_event_port_listen_socket(void) {
-  return event_listen_socket;
-}
-
-void rtsp_stop_event_port_task(void) {
-  if (event_task_handle == NULL) {
+void rtsp_stop_event_port_task(rtsp_conn_t *conn) {
+  if (!conn || conn->event_task == NULL) {
     return;
   }
 
   // Signal task to stop
-  event_task_should_stop = true;
+  conn->event_task_stop = true;
 
   // Shutdown sockets to unblock select()
-  if (event_client_socket >= 0) {
-    shutdown(event_client_socket, SHUT_RDWR);
+  if (conn->event_client_socket >= 0) {
+    shutdown(conn->event_client_socket, SHUT_RDWR);
   }
-  if (event_listen_socket >= 0) {
-    shutdown(event_listen_socket, SHUT_RDWR);
+  if (conn->event_socket >= 0) {
+    shutdown(conn->event_socket, SHUT_RDWR);
   }
 
-  if (!event_port_wait_for_task_stopped(20)) {
-    ESP_LOGW(TAG, "Event port task did not exit within timeout");
+  if (xSemaphoreTake(conn->event_task_done, pdMS_TO_TICKS(5000)) != pdTRUE) {
+    // The connection is freed immediately after this call. The event task
+    // never self-deletes, so its handle stays valid even on this timeout.
+    ESP_LOGE(TAG, "Event port task stuck; terminating before connection free");
+  }
+  vTaskDelete(conn->event_task);
+  conn->event_task = NULL;
+  vSemaphoreDelete(conn->event_task_done);
+  conn->event_task_done = NULL;
+  if (conn->event_client_socket >= 0) {
+    close(conn->event_client_socket);
+    conn->event_client_socket = -1;
   }
 }
 
@@ -480,7 +489,11 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
     return -1;
   }
 
-  ESP_LOGD(TAG, "<- %s %s", req.method, req.path);
+  if (conn->remote_only) {
+    ESP_LOGI(TAG, "Remote-only request: %s %s", req.method, req.path);
+  } else {
+    ESP_LOGD(TAG, "<- %s %s", req.method, req.path);
+  }
 
   // Extract DACP headers if present (AirPlay 1 only — modern iOS AirPlay 2
   // does not send these; it uses MRP for remote control instead).
@@ -601,9 +614,11 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     if (request_uses_rtsp(req)) {
       static uint8_t body[1024];
-      size_t body_len =
-          bplist_build_info_response(body, sizeof(body), device_id, device_name,
-                                     pk, 32, features, protocol_version);
+      size_t body_len = bplist_build_info_response_ex(
+          body, sizeof(body), device_id, device_name, pk, 32, features,
+          protocol_version, hap_get_pairing_id(),
+          4 | (ap2_pairings_has_admin() ? 0x400 : 0),
+          esp_app_get_description()->version);
       if (body_len == 0) {
         ESP_LOGE(TAG, "Failed to build binary /info response");
         rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
@@ -625,14 +640,18 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     plist_dict_string(&p, "deviceid", device_id);
     plist_dict_uint(&p, "features", features);
-    plist_dict_string(&p, "model", "AudioAccessory1,1");
+    plist_dict_string(&p, "model", AIRPLAY_MODEL_ID);
     plist_dict_string(&p, "protovers", "1.1");
     plist_dict_string(&p, "srcvers", "377.40.00");
     plist_dict_int(&p, "vv", protocol_version);
-    plist_dict_int(&p, "statusFlags", 4);
+    plist_dict_int(&p, "statusFlags",
+                   4 | (ap2_pairings_has_admin() ? 0x400 : 0));
     plist_dict_data(&p, "pk", pk, 32);
-    plist_dict_string(&p, "pi", "00000000-0000-0000-0000-000000000000");
+    plist_dict_string(&p, "pi", hap_get_pairing_id());
     plist_dict_string(&p, "name", device_name);
+    plist_dict_string(&p, "manufacturer", "Espressif");
+    plist_dict_string(&p, "serialNumber", device_id);
+    plist_dict_string(&p, "fv", esp_app_get_description()->version);
 
     // Audio formats array
     plist_dict_array_begin(&p, "audioFormats");
@@ -682,6 +701,160 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
   }
 }
 
+static void handle_homekit_pairings(int socket, rtsp_conn_t *conn,
+                                    const rtsp_request_t *req) {
+  const uint8_t *body = req->body;
+  const size_t body_len = req->body_len;
+  size_t field_len = 0, id_len = 0, key_len = 0;
+  uint8_t method = 0, permission = 0, id[AP2_PAIRING_ID_MAX], key[32];
+  const uint8_t *field = tlv8_find(body, body_len, TLV_TYPE_METHOD,
+                                    &field_len);
+  if (field && field_len == 1) method = field[0];
+  else if (strstr(req->path, "/pair-add")) method = 3;
+  else if (strstr(req->path, "/pair-remove")) method = 4;
+  else if (strstr(req->path, "/pair-list")) method = 5;
+  field = tlv8_find(body, body_len, 0x0B, &field_len);
+  if (field && field_len == 1) permission = field[0];
+  bool id_ok = tlv8_decode_concat(body, body_len, TLV_TYPE_IDENTIFIER, id,
+                                   sizeof(id), &id_len) && id_len > 0;
+  bool key_ok = tlv8_decode_concat(body, body_len, TLV_TYPE_PUBLIC_KEY,
+                                    key, sizeof(key), &key_len) &&
+                key_len == sizeof(key);
+  bool admin = conn->encrypted_mode &&
+               hap_session_is_admin(conn->hap_session);
+  bool first = !admin && method == 3 && conn->encrypted_mode &&
+               conn->hap_session && conn->hap_session->pair_setup_transient &&
+               ap2_pairings_count() == 0;
+  uint8_t reply[2048];
+  size_t reply_len = 0;
+  uint8_t error = TLV_ERROR_AUTHENTICATION;
+  bool reset_identity = false;
+  if (admin && method == 5) {
+    reply_len = ap2_pairings_list_tlv(reply, sizeof(reply));
+  } else if ((admin || first) && method == 3 && id_ok && key_ok &&
+             permission <= AP2_PERM_ADMIN) {
+    if (first) permission = AP2_PERM_ADMIN;
+    esp_err_t err = ap2_pairings_add(id, id_len, key, permission);
+    if (err == ESP_OK) {
+      if (first) {
+        memcpy(conn->hap_session->controller_id, id, id_len);
+        conn->hap_session->controller_id_len = id_len;
+        memcpy(conn->hap_session->controller_key, key, sizeof(key));
+        conn->hap_session->controller_verified = true;
+      }
+      error = 0;
+    } else if (err == ESP_ERR_NO_MEM) error = TLV_ERROR_MAX_PEERS;
+    else error = TLV_ERROR_UNKNOWN;
+  } else if (admin && method == 4 && id_ok) {
+    bool last_admin = ap2_pairings_is_last_admin(id, id_len);
+    esp_err_t err = ap2_pairings_remove(id, id_len);
+    if (err == ESP_OK || err == ESP_ERR_NOT_FOUND) {
+      error = 0;
+      reset_identity = err == ESP_OK && last_admin;
+    }
+    else error = TLV_ERROR_UNKNOWN;
+  } else if (admin) {
+    error = TLV_ERROR_UNKNOWN;
+  }
+  if (!reply_len) {
+    tlv8_encoder_t enc;
+    tlv8_encoder_init(&enc, reply, sizeof(reply));
+    tlv8_encode_byte(&enc, TLV_TYPE_STATE, 2);
+    if (error) tlv8_encode_byte(&enc, TLV_TYPE_ERROR, error);
+    reply_len = tlv8_encoder_size(&enc);
+  }
+  rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                     "Content-Type: application/octet-stream\r\n",
+                     (const char *)reply, reply_len);
+  if (!error && method != 5) {
+    (void)mdns_airplay_update_homekit();
+  }
+  if (reset_identity) {
+    if (hap_forget_identity() == ESP_OK) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      esp_restart();
+    } else {
+      ESP_LOGE(TAG, "HomeKit identity erase failed after last admin removed");
+    }
+  }
+}
+
+static void handle_homekit_configure(int socket, rtsp_conn_t *conn,
+                                     const rtsp_request_t *req) {
+  ESP_LOGI(TAG, "/configure: encrypted=%d verified=%d paired=%d",
+           conn->encrypted_mode, hap_session_is_verified(conn->hap_session),
+           ap2_pairings_has_admin());
+  if (!conn->encrypted_mode ||
+      (req->body_len && (!req->body || req->body_len < 8 ||
+                         memcmp(req->body, "bplist00", 8) != 0))) {
+    rtsp_send_response(socket, conn, 403, "Forbidden", req->cseq, NULL,
+                       NULL, 0);
+    return;
+  }
+  char name[65], requested_name[65];
+  int64_t access_enabled = 1;
+  const bool has_admin = ap2_pairings_has_admin();
+  const bool admin = hap_session_is_admin(conn->hap_session);
+  const bool initial = !has_admin && conn->hap_session &&
+                       conn->hap_session->pair_setup_transient;
+  bool access_present = req->body &&
+      bplist_find_int(req->body, req->body_len,
+                      "Enable_HK_Access_Control", &access_enabled);
+  if (access_present && (access_enabled < 0 || access_enabled > 1 ||
+                         (access_enabled && !has_admin))) {
+    rtsp_send_response(socket, conn, 400, "Bad Request", req->cseq, NULL,
+                       NULL, 0);
+    return;
+  }
+  bool disable_homekit = has_admin && access_present && !access_enabled;
+  settings_get_device_name(name, sizeof(name));
+  bool name_present = req->body &&
+      bplist_find_string(req->body, req->body_len, "Device_Name",
+                         requested_name, sizeof(requested_name));
+  bool change_name = name_present && strcmp(name, requested_name) != 0;
+  if ((change_name || access_present) && !admin && !initial) {
+    rtsp_send_response(socket, conn, 403, "Forbidden", req->cseq, NULL,
+                       NULL, 0);
+    return;
+  }
+  const char *reply_name = change_name ? requested_name : name;
+  uint8_t reply[1024];
+  size_t reply_len = bplist_build_homekit_configure(
+      reply, sizeof(reply), hap_get_pairing_id(), hap_get_public_key(),
+      reply_name, has_admin && !disable_homekit);
+  if (!reply_len) {
+    rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq,
+                       NULL, NULL, 0);
+    return;
+  }
+  if (change_name) {
+    if (settings_set_device_name(requested_name) != ESP_OK) {
+      rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq,
+                         NULL, NULL, 0);
+      return;
+    }
+    strlcpy(name, requested_name, sizeof(name));
+  }
+  if (disable_homekit && ap2_pairings_clear() != ESP_OK) {
+    rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq,
+                       NULL, NULL, 0);
+    return;
+  }
+  rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                     "Content-Type: application/x-apple-binary-plist\r\n",
+                     (const char *)reply, reply_len);
+  (void)mdns_airplay_update_name(name);
+  if (disable_homekit) {
+    (void)mdns_airplay_update_homekit();
+    if (hap_forget_identity() == ESP_OK) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      esp_restart();
+    } else {
+      ESP_LOGE(TAG, "HomeKit identity erase failed after /configure removal");
+    }
+  }
+}
+
 static void handle_post(int socket, rtsp_conn_t *conn,
                         const rtsp_request_t *req, const uint8_t *raw,
                         size_t raw_len) {
@@ -690,8 +863,24 @@ static void handle_post(int socket, rtsp_conn_t *conn,
 
   const uint8_t *body = req->body;
   size_t body_len = req->body_len;
+  if (strncmp(req->path, "/pair-", 6) == 0 ||
+      strcmp(req->path, "/pairings") == 0) {
+    size_t state_len = 0;
+    const uint8_t *state = body ?
+        tlv8_find(body, body_len, TLV_TYPE_STATE, &state_len) : NULL;
+    ESP_LOGI(TAG, "Pairing request %s: state=%d encrypted=%d",
+             req->path, state && state_len == 1 ? state[0] : -1,
+             conn->encrypted_mode);
+  }
 
-  if (strstr(req->path, "/pair-setup")) {
+  if (strstr(req->path, "/configure")) {
+    handle_homekit_configure(socket, conn, req);
+  } else if (strstr(req->path, "/pair-add") ||
+             strstr(req->path, "/pair-remove") ||
+             strstr(req->path, "/pair-list") ||
+             strstr(req->path, "/pairings")) {
+    handle_homekit_pairings(socket, conn, req);
+  } else if (strstr(req->path, "/pair-setup")) {
     conn->protocol_version = 2;
     // Create session if needed
     if (!conn->hap_session) {
@@ -744,6 +933,10 @@ static void handle_post(int socket, rtsp_conn_t *conn,
                          "Content-Type: application/octet-stream\r\n",
                          (const char *)response, response_len);
 
+      if (conn->hap_session && conn->hap_session->pair_setup_state == 6) {
+        (void)mdns_airplay_update_homekit();
+      }
+
       if (conn->hap_session && conn->hap_session->pair_setup_state == 4 &&
           conn->hap_session->session_established) {
         conn->encrypted_mode = true;
@@ -761,6 +954,7 @@ static void handle_post(int socket, rtsp_conn_t *conn,
 
   } else if (strstr(req->path, "/pair-verify")) {
     conn->protocol_version = 2;
+    bool enable_encryption_after_reply = false;
     if (!conn->hap_session) {
       conn->hap_session = hap_session_create();
       if (!conn->hap_session) {
@@ -792,11 +986,11 @@ static void handle_post(int socket, rtsp_conn_t *conn,
         } else if (state[0] == 0x03) {
           err = hap_pair_verify_m3(conn->hap_session, body, body_len, response,
                                    1024, &response_len);
-          // TLV8 pair-verify M3 establishes RTSP channel encryption
+          // M4 is the final plaintext response. The encrypted RTSP channel
+          // begins only after its complete response has been sent.
           if (err == ESP_OK &&
               conn->hap_session->pair_verify_state == PAIR_VERIFY_STATE_M4) {
-            conn->encrypted_mode = true;
-            ESP_LOGI(TAG, "RTSP encryption enabled (TLV8 pair-verify)");
+            enable_encryption_after_reply = true;
           }
         }
       } else {
@@ -816,9 +1010,13 @@ static void handle_post(int socket, rtsp_conn_t *conn,
     }
 
     if (err == ESP_OK && response_len > 0) {
-      rtsp_send_response(socket, conn, 200, "OK", req->cseq,
-                         "Content-Type: application/octet-stream\r\n",
-                         (const char *)response, response_len);
+      int sent = rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                                    "Content-Type: application/octet-stream\r\n",
+                                    (const char *)response, response_len);
+      if (sent == 0 && enable_encryption_after_reply) {
+        conn->encrypted_mode = true;
+        ESP_LOGI(TAG, "RTSP encryption enabled after plaintext pair-verify M4");
+      }
     } else {
       ESP_LOGE(TAG, "Pair-verify failed, err=%d", err);
       rtsp_send_response(socket, conn, 200, "OK", req->cseq,
@@ -1081,12 +1279,46 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
   size_t stream_count = 0;
   if (body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
     if (bplist_get_streams_count(body, body_len, &stream_count)) {
-      request_has_streams = true;
+      request_has_streams = stream_count > 0;
     }
   }
 
   ESP_LOGI(TAG, "SETUP: has_streams=%d, stream_count=%zu", request_has_streams,
            stream_count);
+
+  int64_t remote_flag = 0;
+  if (!request_has_streams && body &&
+      bplist_find_int_deep(body, body_len, "isRemoteControlOnly", &remote_flag)) {
+    conn->remote_only = remote_flag != 0;
+  }
+  if (conn->remote_only) {
+    ESP_LOGI(TAG, "SETUP remote-only: encrypted=%d verified=%d",
+             conn->encrypted_mode, hap_session_is_verified(conn->hap_session));
+  }
+  // Home may open a control-only event channel during enrollment, before
+  // /pair-add stores the controller. The receiver's advertised acl=0 permits
+  // open AirPlay access, and this session cannot claim or alter audio. Pairing
+  // management and /configure still enforce encryption and administrator
+  // checks separately.
+  if (conn->remote_only && request_has_streams) {
+    rtsp_send_response(socket, conn, 455, "Method Not Valid in This State",
+                       req->cseq, NULL, NULL, 0);
+    return;
+  }
+  if (!conn->remote_only && request_has_streams &&
+      !rtsp_server_claim_audio(conn)) {
+    rtsp_send_response(socket, conn, 503, "Service Unavailable", req->cseq,
+                       NULL, NULL, 0);
+    return;
+  }
+  if (!conn->remote_only && !request_has_streams && is_bplist) {
+    int64_t group_leader = 0;
+    (void)bplist_find_string(body, body_len, "groupUUID", conn->group_id,
+                             sizeof(conn->group_id));
+    (void)bplist_find_int_deep(body, body_len, "groupContainsGroupLeader",
+                          &group_leader);
+    conn->group_has_leader = group_leader != 0;
+  }
 
   // AirPlay v1 stream SETUP is identified by a Transport header and no bplist
   // streams array. Classify it before opening AirPlay 2-only resources.
@@ -1138,7 +1370,7 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
   }
 
   // Process encryption keys
-  if (body && body_len > 0) {
+  if (body && body_len > 0 && request_has_streams) {
     uint8_t ekey_encrypted[64];
     size_t ekey_len = 0;
     uint8_t eiv[16];
@@ -1222,7 +1454,7 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
   if (!is_v1_transport_setup && conn->event_port == 0) {
     conn->event_socket = rtsp_create_event_socket(&conn->event_port);
     if (conn->event_socket >= 0) {
-      if (rtsp_start_event_port_task(conn->event_socket) == ESP_OK) {
+      if (rtsp_start_event_port_task(conn) == ESP_OK) {
         ESP_LOGI(TAG, "SETUP: Created event port %u", conn->event_port);
       } else {
         close(conn->event_socket);
@@ -1439,6 +1671,20 @@ static void handle_record(int socket, rtsp_conn_t *conn,
                           size_t raw_len) {
   (void)raw;
   (void)raw_len;
+
+  // A Home controller sends RECORD after opening its control-only event
+  // channel. Acknowledge the session without claiming the audio owner or
+  // starting the receiver; rejecting it makes Home abort enrollment.
+  if (conn->remote_only) {
+    ESP_LOGI(TAG, "Remote-only RECORD acknowledged (audio unchanged)");
+    rtsp_send_ok(socket, conn, req->cseq);
+    return;
+  }
+  if (!rtsp_server_claim_audio(conn)) {
+    rtsp_send_response(socket, conn, 455, "Method Not Valid in This State",
+                       req->cseq, NULL, NULL, 0);
+    return;
+  }
 
   ESP_LOGI(TAG, "RECORD received - starting playback, stream_paused was %d",
            conn->stream_paused);
@@ -1881,6 +2127,11 @@ static void handle_teardown(int socket, rtsp_conn_t *conn,
                             size_t raw_len) {
   (void)raw;
   (void)raw_len;
+
+  if (conn->remote_only) {
+    rtsp_send_ok(socket, conn, req->cseq);
+    return;
+  }
 
   const uint8_t *body = req->body;
   size_t body_len = req->body_len;

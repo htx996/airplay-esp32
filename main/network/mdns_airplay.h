@@ -4,6 +4,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 
 /**
  * Initialize mDNS and advertise AirPlay 2 services
@@ -15,6 +16,12 @@
  * With all required TXT records for iOS to recognize the device
  */
 void mdns_airplay_init(void);
+
+/** Update the advertised HomeKit pairing state after enrollment/removal. */
+esp_err_t mdns_airplay_update_homekit(void);
+
+/** Publish the active sender's AirPlay group, or NULL when idle. */
+esp_err_t mdns_airplay_update_group(const char *group_id, bool has_leader);
 
 /** Update the advertised AirPlay and RAOP instance names. */
 esp_err_t mdns_airplay_update_name(const char *device_name);

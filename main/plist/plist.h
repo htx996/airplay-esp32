@@ -218,6 +218,10 @@ bool bplist_find_stream_crypto(const uint8_t *plist, size_t plist_len,
 bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
                      int64_t *out_value);
 
+/** Find an integer or Boolean in a nested binary plist. */
+bool bplist_find_int_deep(const uint8_t *plist, size_t plist_len,
+                          const char *key, int64_t *out_value);
+
 /**
  * Find a real/float value by key in a binary plist
  * Handles both real and integer values (converting int to double)
@@ -305,3 +309,19 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version);
+
+size_t bplist_build_info_response_ex(uint8_t *out, size_t capacity,
+                                     const char *device_id,
+                                     const char *device_name,
+                                     const uint8_t *public_key,
+                                     size_t public_key_len, uint64_t features,
+                                     int64_t protocol_version,
+                                     const char *pairing_id,
+                                     uint32_t status_flags,
+                                     const char *firmware_revision);
+
+size_t bplist_build_homekit_configure(uint8_t *out, size_t capacity,
+                                      const char *pairing_id,
+                                      const uint8_t public_key[32],
+                                      const char *device_name,
+                                      bool paired);

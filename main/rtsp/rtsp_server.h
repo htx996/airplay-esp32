@@ -4,7 +4,13 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include <stdint.h>
+
+typedef struct rtsp_conn rtsp_conn_t;
+
+/** Claim the one audio path before processing a sender's SETUP. */
+bool rtsp_server_claim_audio(rtsp_conn_t *conn);
 
 /**
  * Port the RTSP server listens on, which the mDNS advertisement must match.

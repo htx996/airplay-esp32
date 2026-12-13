@@ -7,6 +7,9 @@
 #include <stdint.h>
 
 #include "hap.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
 
 /**
  * RTSP Connection State Management
@@ -32,6 +35,9 @@ struct rtsp_conn {
   // Audio streaming state
   bool stream_active;
   bool stream_paused;
+  bool remote_only;        // Home hub control session, never claims audio
+  char group_id[64];       // Group announced only after this session owns audio
+  bool group_has_leader;
   int64_t stream_type;    // 96=UDP realtime, 103=TCP buffered
   uint16_t data_port;     // UDP port for audio data (type 96)
   uint16_t control_port;  // UDP port for control (retransmit requests)
@@ -41,6 +47,10 @@ struct rtsp_conn {
   int data_socket;
   int control_socket;
   int event_socket; // TCP listener for event port
+  int event_client_socket;
+  TaskHandle_t event_task;
+  SemaphoreHandle_t event_task_done;
+  volatile bool event_task_stop;
 
   // Client address for AirPlay 1 timing requests
   uint32_t client_ip;           // Client IP (network byte order)
