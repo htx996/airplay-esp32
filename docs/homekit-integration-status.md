@@ -27,10 +27,10 @@ is validated against a fixed allowlist, stored in NVS as `ap_model`, and takes
 effect only after a reboot so Bonjour, RTSP and `/info` stay consistent. The
 default remains `AirPlaySpeaker1,1`; AirPlay 1 mode keeps its separate classic
 AirPort identity. The user reports that the generic speaker and AirPort
-choices can be added to Apple Home, while the first and second-generation
-HomePod choices cannot. HomePod mini and Apple TV 4K remain unverified. The
-new selectable-model firmware and matching Web image have been built and
-tested locally but have not been OTA-installed on the receiver.
+choices can be added to Apple Home, while the HomePod mini, first and
+second-generation HomePod, and Apple TV 4K choices cannot. The
+selectable-model firmware is running on the receiver. This update only revises
+the Web labels and guidance to reflect the user's pairing results.
 
 ## Remaining protocol scope
 

@@ -1298,12 +1298,12 @@ select:disabled{
               <span>仅 AirPlay 2 模式生效，保存后重启。机型标识可能影响设备发现和连接，不会增加对应设备的硬件功能。</span>
             </div>
             <select class="channel-mode-select" id="airplay-model" aria-label="AirPlay 机型标识" disabled onchange="saveAirPlayModel()">
-              <option value="AirPlaySpeaker1,1">扬声器（家庭 App 已验证）</option>
-              <option value="AirPort10,115">AirPort（家庭 App 已验证）</option>
-              <option value="AudioAccessory5,1">HomePod mini（家庭 App 未验证）</option>
-              <option value="AudioAccessory1,1">HomePod 一代（无法添加到家庭 App）</option>
-              <option value="AudioAccessory6,1">HomePod 二代（无法添加到家庭 App）</option>
-              <option value="AppleTV6,2">Apple TV 4K（家庭 App 未验证）</option>
+              <option value="AirPlaySpeaker1,1">扬声器 · 可加入家庭</option>
+              <option value="AirPort10,115">AirPort · 可加入家庭</option>
+              <option value="AudioAccessory5,1">HomePod mini · 不可加入家庭</option>
+              <option value="AudioAccessory1,1">HomePod 一代 · 不可加入家庭</option>
+              <option value="AudioAccessory6,1">HomePod 二代 · 不可加入家庭</option>
+              <option value="AppleTV6,2">Apple TV 4K · 不可加入家庭</option>
             </select>
           </div>
           <div id="airplay-model-msg" aria-live="polite"></div>
@@ -2120,10 +2120,8 @@ function showAirPlayModelStatus(model, restartRequired, saved) {
   var restartButton = document.getElementById('airplay-model-restart');
   restartButton.hidden = !restartRequired;
   var note = '';
-  if (model === 'AudioAccessory1,1' || model === 'AudioAccessory6,1') {
-    note = ' 此机型实测无法添加到家庭 App；恢复“扬声器”需重新选择并重启。';
-  } else if (model === 'AudioAccessory5,1' || model === 'AppleTV6,2') {
-    note = ' 此机型加入家庭 App 的能力尚未验证。';
+  if (model !== 'AirPlaySpeaker1,1' && model !== 'AirPort10,115') {
+    note = ' 此机型不可加入家庭 App；恢复“扬声器”需重新选择并重启。';
   }
   var state = restartRequired ? '重启后生效。' : (saved ? '已保存。' : '当前已生效。');
   msg('airplay-model-msg', '机型标识' + state + note,

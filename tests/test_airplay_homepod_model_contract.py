@@ -46,6 +46,14 @@ class AirPlayHomePodModelContractTests(unittest.TestCase):
         for model in models:
             self.assertIn(f'value="{model}"', page)
             self.assertIn(f'"{model}"', settings)
+        for label in (
+            "扬声器 · 可加入家庭", "AirPort · 可加入家庭",
+            "HomePod mini · 不可加入家庭", "HomePod 一代 · 不可加入家庭",
+            "HomePod 二代 · 不可加入家庭", "Apple TV 4K · 不可加入家庭",
+        ):
+            self.assertIn(label, page)
+        self.assertNotIn("家庭 App 未验证", page)
+        self.assertIn("此机型不可加入家庭 App", page)
         self.assertIn('id="airplay-model-restart" hidden', page)
         self.assertIn("/api/airplay/model", page)
         self.assertIn('"/api/airplay/model"', web)
