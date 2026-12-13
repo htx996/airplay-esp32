@@ -1749,6 +1749,51 @@ static esp_err_t airplay_mode_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+static esp_err_t airplay_model_get_handler(httpd_req_t *req) {
+  cJSON *response = cJSON_CreateObject();
+  const char *active = settings_get_airplay_model();
+  const char *configured = settings_get_airplay_model_configured();
+  cJSON_AddBoolToObject(response, "success", true);
+  cJSON_AddStringToObject(response, "active", active);
+  cJSON_AddStringToObject(response, "model", configured);
+  cJSON_AddBoolToObject(response, "restart_required",
+                        strcmp(active, configured) != 0);
+  char *json_str = cJSON_PrintUnformatted(response);
+  httpd_resp_set_type(req, "application/json");
+  esp_err_t err = httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  return err;
+}
+
+static esp_err_t airplay_model_post_handler(httpd_req_t *req) {
+  char content[128];
+  if (read_request_body(req, content, sizeof(content)) != ESP_OK) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request body");
+    return ESP_FAIL;
+  }
+  cJSON *json = cJSON_Parse(content);
+  const cJSON *value = json ? cJSON_GetObjectItemCaseSensitive(json, "model") : NULL;
+  if (!cJSON_IsString(value) || !value->valuestring) {
+    cJSON_Delete(json);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Expected model string");
+    return ESP_FAIL;
+  }
+
+  esp_err_t save_err = settings_set_airplay_model(value->valuestring);
+  cJSON_Delete(json);
+  if (save_err == ESP_ERR_INVALID_ARG) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unsupported AirPlay model");
+    return ESP_FAIL;
+  }
+  if (save_err != ESP_OK) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                        "Failed to save AirPlay model");
+    return ESP_FAIL;
+  }
+  return airplay_model_get_handler(req);
+}
+
 static esp_err_t ota_update_handler(httpd_req_t *req) {
   if (req->content_len == 0) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No firmware uploaded");
@@ -3891,6 +3936,7 @@ esp_err_t web_server_start(uint16_t port) {
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 43; // 37 here + /ws/logs, plus 5 spare
   config.max_uri_handlers += 9; // custom Wi-Fi, metadata, logs, GPIO, storage
+  config.max_uri_handlers += 2; // AirPlay model get/post
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -4129,6 +4175,16 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = airplay_mode_post_handler};
   register_uri(&airplay_mode_post_uri);
+
+  httpd_uri_t airplay_model_get_uri = {.uri = "/api/airplay/model",
+                                       .method = HTTP_GET,
+                                       .handler = airplay_model_get_handler};
+  register_uri(&airplay_model_get_uri);
+
+  httpd_uri_t airplay_model_post_uri = {.uri = "/api/airplay/model",
+                                        .method = HTTP_POST,
+                                        .handler = airplay_model_post_handler};
+  register_uri(&airplay_model_post_uri);
 
   httpd_uri_t ota_uri = {.uri = "/api/ota/update",
                          .method = HTTP_POST,

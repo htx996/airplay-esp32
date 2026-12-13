@@ -3,9 +3,10 @@ menu "Airplay ESP Configuration"
         bool "Advertise as an Apple Home compatible AirPlay speaker"
         default y
         help
-            Apple Home Add Accessory requires the generic AirPlay speaker
-            model. Disable this only to retain the previous HomePod icon;
-            that model may not be offered for enrollment in Apple Home.
+            Default model when no Web selection is saved. The generic AirPlay
+            speaker model was verified with Apple Home. The Web model setting
+            overrides this default after restart; HomePod identifiers may not
+            be offered for enrollment in Apple Home.
 
     # Board configuration is now in components/boards/Kconfig.projbuild
     

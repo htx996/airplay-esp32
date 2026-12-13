@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "settings.h"
+#include "airplay_model.h"
 
 #include "dac.h"
 #include "esp_log.h"
@@ -25,6 +26,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_WIFI_SSID        "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD    "wifi_pass"
 #define NVS_KEY_DEVICE_NAME      "device_name"
+#define NVS_KEY_AIRPLAY_MODEL    "ap_model"
 #define NVS_KEY_LEGACY_EQ_GAINS "eq_gains"
 #define NVS_KEY_LED_BRIGHTNESS   "led_bright"
 #define NVS_KEY_METADATA_ENABLED "metadata_en"
@@ -72,6 +74,26 @@ static settings_gpio_config_t g_gpio_config;
 static bool g_gpio_loaded = false;
 static bool g_airplay_metadata_enabled = true;
 static bool g_web_log_enabled = false;
+
+// A fixed allowlist keeps Bonjour, /info and RTSP in agreement and avoids
+// persisting malformed client-provided model strings. The active value is
+// only changed during startup; a save takes effect after the next reboot.
+static const char *const airplay_models[] = {
+    "AirPlaySpeaker1,1", "AirPort10,115",
+    "AudioAccessory5,1", "AudioAccessory1,1", "AudioAccessory6,1",
+    "AppleTV6,2",
+};
+static const char *g_airplay_model_active = AIRPLAY_MODEL_ID;
+static const char *g_airplay_model_configured = AIRPLAY_MODEL_ID;
+
+static const char *canonical_airplay_model(const char *model) {
+  if (!model) return NULL;
+  for (size_t i = 0; i < sizeof(airplay_models) / sizeof(airplay_models[0]);
+       ++i) {
+    if (strcmp(model, airplay_models[i]) == 0) return airplay_models[i];
+  }
+  return NULL;
+}
 
 typedef struct {
   uint8_t completed_cycles;
@@ -293,6 +315,20 @@ esp_err_t settings_init(void) {
       g_airplay_v1 = airplay_v1 != 0;
       ESP_LOGI(TAG, "Loaded AirPlay mode: %s",
                g_airplay_v1 ? "v1 (classic RAOP)" : "v2");
+    }
+
+    char saved_model[32];
+    size_t saved_model_size = sizeof(saved_model);
+    if (nvs_get_str(nvs, NVS_KEY_AIRPLAY_MODEL, saved_model,
+                    &saved_model_size) == ESP_OK) {
+      const char *model = canonical_airplay_model(saved_model);
+      if (model) {
+        g_airplay_model_active = model;
+        g_airplay_model_configured = model;
+        ESP_LOGI(TAG, "Loaded AirPlay model: %s", model);
+      } else {
+        ESP_LOGW(TAG, "Ignoring unsupported saved AirPlay model");
+      }
     }
 
     uint8_t metadata_enabled = 1;
@@ -760,6 +796,32 @@ esp_err_t settings_set_device_name(const char *name) {
     ESP_LOGE(TAG, "Failed to save device name: %s", esp_err_to_name(err));
   }
 
+  return err;
+}
+
+const char *settings_get_airplay_model(void) {
+  return g_airplay_model_active;
+}
+
+const char *settings_get_airplay_model_configured(void) {
+  return g_airplay_model_configured;
+}
+
+esp_err_t settings_set_airplay_model(const char *model) {
+  const char *canonical = canonical_airplay_model(model);
+  if (!canonical) return ESP_ERR_INVALID_ARG;
+  if (strcmp(canonical, g_airplay_model_configured) == 0) return ESP_OK;
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) return err;
+  err = nvs_set_str(nvs, NVS_KEY_AIRPLAY_MODEL, canonical);
+  if (err == ESP_OK) err = nvs_commit(nvs);
+  nvs_close(nvs);
+  if (err == ESP_OK) {
+    g_airplay_model_configured = canonical;
+    ESP_LOGI(TAG, "Saved AirPlay model for next restart: %s", canonical);
+  }
   return err;
 }
 

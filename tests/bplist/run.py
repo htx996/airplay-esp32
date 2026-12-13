@@ -65,9 +65,19 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
         assert result.returncode == 2 and not result.stdout, (
             encoded, result.returncode, result.stderr.decode(errors="replace")
         )
+    for model in (
+        "AirPlaySpeaker1,1", "AirPort10,115", "AudioAccessory5,1",
+        "AudioAccessory1,1", "AudioAccessory6,1", "AppleTV6,2",
+    ):
+        result = subprocess.run(
+            [str(build / "test"), "416972506c6179", model],
+            check=True, stdout=subprocess.PIPE,
+        )
+        assert plistlib.loads(result.stdout)["model"] == model
     print(
         f"PASS: {len(VALID_NAMES)} Unicode round-trips with every output capacity; "
-        f"{len(INVALID_NAMES)} malformed UTF-8 sequences rejected"
+        f"{len(INVALID_NAMES)} malformed UTF-8 sequences rejected; "
+        "6 selectable model identifiers"
     )
     homekit_command = [
         str(HERE / "homekit.c") if arg == str(HERE / "test.c") else

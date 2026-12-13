@@ -148,6 +148,15 @@ esp_err_t settings_get_device_name(char *name, size_t len);
  */
 esp_err_t settings_set_device_name(const char *name);
 
+/** Active AirPlay 2 model, shared by Bonjour and all /info responses. */
+const char *settings_get_airplay_model(void);
+
+/** Saved model; it becomes active after restart. */
+const char *settings_get_airplay_model_configured(void);
+
+/** Persist a model from the fixed allowlist; rejects arbitrary identifiers. */
+esp_err_t settings_set_airplay_model(const char *model);
+
 /**
  * Derive a DNS/DHCP-safe hostname from a device name.
  *

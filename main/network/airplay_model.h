@@ -3,8 +3,8 @@
 
 #pragma once
 
-// Apple Home enrolls generic AirPlay speakers. The former HomePod identity
-// remains selectable for users who prefer its icon over Home enrollment.
+// Default identity used until a model has been saved in NVS. Keep this
+// compatible with previously built firmware and existing Home pairings.
 #ifdef CONFIG_AIRPLAY_HOMEKIT_SPEAKER_MODEL
 #define AIRPLAY_MODEL_ID "AirPlaySpeaker1,1"
 #else

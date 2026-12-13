@@ -11,7 +11,6 @@
 #include "hap.h"
 #include "ap2_pairings.h"
 #include "mdns_airplay.h"
-#include "airplay_model.h"
 #include "rtsp_handlers.h"
 #include "rtsp_server.h"
 #include "wifi.h"
@@ -116,7 +115,7 @@ void mdns_airplay_init(void) {
         {"deviceid", device_id},
         {"features", features_str},
         {"flags", flags_str},
-        {"model", AIRPLAY_MODEL_ID},
+        {"model", settings_get_airplay_model()},
         {"pk", pk_str},
         {"pi", hap_get_pairing_id()},
         {"psi", hap_get_session_id()},
@@ -182,7 +181,7 @@ void mdns_airplay_init(void) {
     // AirPlay 2 FairPlay/MFi-SAP. ek=1 advertises that an RSA-encrypted key
     // can be supplied via SDP rsaaeskey: at ANNOUNCE time.
     mdns_txt_item_t raop_txt[] = {
-        {"am", AIRPLAY_MODEL_ID},
+        {"am", settings_get_airplay_model()},
         {"cn", "0,1,2,3"},              // Audio codecs: PCM, ALAC, AAC, AAC-ELD
         {"da", "true"},                 // Digest auth
         {"ek", "1"},                    // Encryption key available (RSA)

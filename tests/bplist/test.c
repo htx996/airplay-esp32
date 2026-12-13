@@ -21,16 +21,25 @@ static unsigned int hex_digit(char ch) {
   exit(1);
 }
 
+static const char *selected_model;
+
 static size_t build_info(uint8_t *out, size_t capacity, const char *name) {
   const uint8_t key[32] = {0};
+  if (selected_model) {
+    return bplist_build_info_response_ex(
+        out, capacity, "12:34:56:78:9A:BC", name, selected_model,
+        key, sizeof(key), 0x1e5a7ffff7ULL, 2,
+        "00000000-0000-0000-0000-000000000000", 4, "test");
+  }
   return bplist_build_info_response(out, capacity, "12:34:56:78:9A:BC", name,
                                     key, sizeof(key), 0x1e5a7ffff7ULL, 1);
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2 || strlen(argv[1]) % 2 != 0) {
+  if ((argc != 2 && argc != 3) || strlen(argv[1]) % 2 != 0) {
     return 1;
   }
+  if (argc == 3) selected_model = argv[2];
   size_t name_bytes = strlen(argv[1]) / 2;
   char *name = malloc(name_bytes + 1);
   uint8_t *reference = malloc(4096);

@@ -554,13 +554,14 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
 size_t bplist_build_info_response_ex(uint8_t *out, size_t capacity,
                                   const char *device_id,
                                   const char *device_name,
+                                  const char *device_model,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version,
                                   const char *pairing_id,
                                   uint32_t status_flags,
                                   const char *firmware_revision) {
-  if (!out || !device_id || !device_name || !public_key || !pairing_id ||
+  if (!out || !device_id || !device_name || !device_model || !public_key || !pairing_id ||
       !firmware_revision ||
       public_key_len == 0 || capacity < 512) {
     return 0;
@@ -605,7 +606,7 @@ size_t bplist_build_info_response_ex(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 5: model
-  if (!bplist_write_ascii_string(out, capacity, &pos, AIRPLAY_MODEL_ID)) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, device_model)) {
     return 0;
   }
   ADD_OFFSET(); // 6: "protovers"
@@ -794,7 +795,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version) {
   return bplist_build_info_response_ex(
-      out, capacity, device_id, device_name, public_key, public_key_len,
+      out, capacity, device_id, device_name, AIRPLAY_MODEL_ID, public_key, public_key_len,
       features, protocol_version, "00000000-0000-0000-0000-000000000000", 4,
       "unknown");
 }
