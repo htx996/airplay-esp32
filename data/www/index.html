@@ -27,7 +27,6 @@
       button.querySelector('.theme-label').textContent = labels[mode];
       var next = modes[(modes.indexOf(mode) + 1) % modes.length];
       button.setAttribute('aria-label', '外观：' + labels[mode] + '，点击切换为' + labels[next]);
-      button.title = '外观：' + labels[mode] + '，点击切换为' + labels[next];
     }
   }
 
@@ -156,20 +155,34 @@ body{
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  gap:8px;
-  min-height:40px;
-  padding:0 14px;
+  gap:0;
+  width:44px;
+  min-height:44px;
+  padding:0 11px;
   border:1px solid var(--line);
   border-radius:999px;
   background:var(--panel-strong);
   color:var(--text);
   font:inherit;
   font-size:13px;
+  white-space:nowrap;
   cursor:pointer;
 }
 .theme-toggle:hover{border-color:var(--line-strong)}
-.theme-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.theme-toggle:focus-visible{
+  width:auto;
+  gap:8px;
+  padding:0 14px;
+  outline:2px solid var(--accent);
+  outline-offset:3px;
+}
 .theme-icon{font-size:18px;line-height:1}
+.theme-label{display:none}
+.theme-toggle:focus-visible .theme-label{display:inline}
+@media (hover:hover) and (pointer:fine){
+  .theme-toggle:hover{width:auto;gap:8px;padding:0 14px}
+  .theme-toggle:hover .theme-label{display:inline}
+}
 
 .eyeline{
   display:inline-flex;
