@@ -24,7 +24,6 @@
     var button = document.getElementById('theme-toggle');
     if (button) {
       button.querySelector('.theme-icon').textContent = icons[mode];
-      button.querySelector('.theme-label').textContent = labels[mode];
       var next = modes[(modes.indexOf(mode) + 1) % modes.length];
       button.setAttribute('aria-label', '外观：' + labels[mode] + '，点击切换为' + labels[next]);
     }
@@ -155,34 +154,22 @@ body{
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  gap:0;
   width:44px;
   min-height:44px;
-  padding:0 11px;
-  border:1px solid var(--line);
+  padding:0;
+  border:0;
   border-radius:999px;
-  background:var(--panel-strong);
+  background:transparent;
   color:var(--text);
   font:inherit;
-  font-size:13px;
-  white-space:nowrap;
   cursor:pointer;
 }
-.theme-toggle:hover{border-color:var(--line-strong)}
+.theme-toggle:hover{color:var(--accent)}
 .theme-toggle:focus-visible{
-  width:auto;
-  gap:8px;
-  padding:0 14px;
   outline:2px solid var(--accent);
   outline-offset:3px;
 }
-.theme-icon{font-size:18px;line-height:1}
-.theme-label{display:none}
-.theme-toggle:focus-visible .theme-label{display:inline}
-@media (hover:hover) and (pointer:fine){
-  .theme-toggle:hover{width:auto;gap:8px;padding:0 14px}
-  .theme-toggle:hover .theme-label{display:inline}
-}
+.theme-icon{font-size:22px;line-height:1}
 
 .eyeline{
   display:inline-flex;
@@ -1328,7 +1315,7 @@ select:disabled{
         <h1>AirPlay 配置中心</h1>
         <p class="boot-status" role="status">正在读取设备状态…</p>
       </div>
-      <button type="button" class="theme-toggle" id="theme-toggle" onclick="cycleThemeMode()"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">跟随系统</span></button>
+      <button type="button" class="theme-toggle" id="theme-toggle" onclick="cycleThemeMode()"><span class="theme-icon" aria-hidden="true">◐</span></button>
     </div>
   </section>
 
