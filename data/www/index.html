@@ -1,9 +1,49 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="is-hydrating">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AirPlay 配置中心</title>
+<script>
+(function() {
+  var root = document.documentElement;
+  var modes = ['system', 'light', 'dark'];
+  var labels = {system: '跟随系统', light: '浅色', dark: '深色'};
+  var icons = {system: '◐', light: '☀', dark: '☾'};
+  var query = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  var mode = 'system';
+  try {
+    var saved = localStorage.getItem('airplay-theme-mode');
+    if (modes.indexOf(saved) !== -1) mode = saved;
+  } catch (e) {}
+
+  function applyTheme() {
+    root.dataset.theme = mode;
+    root.dataset.appearance = mode === 'system' ?
+      (query && query.matches ? 'light' : 'dark') : mode;
+    var button = document.getElementById('theme-toggle');
+    if (button) {
+      button.querySelector('.theme-icon').textContent = icons[mode];
+      button.querySelector('.theme-label').textContent = labels[mode];
+      var next = modes[(modes.indexOf(mode) + 1) % modes.length];
+      button.setAttribute('aria-label', '外观：' + labels[mode] + '，点击切换为' + labels[next]);
+      button.title = '外观：' + labels[mode] + '，点击切换为' + labels[next];
+    }
+  }
+
+  window.cycleThemeMode = function() {
+    mode = modes[(modes.indexOf(mode) + 1) % modes.length];
+    try { localStorage.setItem('airplay-theme-mode', mode); } catch (e) {}
+    applyTheme();
+  };
+  if (query) {
+    if (query.addEventListener) query.addEventListener('change', applyTheme);
+    else if (query.addListener) query.addListener(applyTheme);
+  }
+  document.addEventListener('DOMContentLoaded', applyTheme);
+  applyTheme();
+})();
+</script>
 <style>
 :root{
   color-scheme:dark;
@@ -28,11 +68,13 @@
   --ok-bg:#173d31;
   --err-bg:#47202b;
   --info-bg:#18345f;
+  --switch-off:#34435a;
+  --switch-off-border:#4b5e7b;
+  --switch-thumb:#f4f8ff;
   --section-radius:14px;
 }
 
-@media (prefers-color-scheme: light){
-  :root{
+:root[data-appearance="light"]{
     color-scheme:light;
     --bg:#e8edf4;
     --panel:#ffffff;
@@ -55,11 +97,16 @@
     --ok-bg:#dff4e9;
     --err-bg:#f9e4e8;
     --info-bg:#e1effc;
-  }
+    --switch-off:#b8c9dc;
+    --switch-off-border:#8ea6bf;
+    --switch-thumb:#ffffff;
 }
 
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+html.is-hydrating .top-grid,
+html.is-hydrating .layout{display:none}
+html.is-hydrating .boot-status{display:block}
 html,body{margin:0;min-height:100%}
 body{
   font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","SF Pro Display","Segoe UI","Helvetica Neue",sans-serif;
@@ -93,6 +140,36 @@ body{
   min-height:94px;
   text-align:center;
 }
+
+.boot-status{
+  display:none;
+  margin:12px 0 0;
+  color:var(--muted);
+  font-size:13px;
+}
+
+.theme-toggle{
+  position:absolute;
+  right:0;
+  top:50%;
+  transform:translateY(-50%);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:40px;
+  padding:0 14px;
+  border:1px solid var(--line);
+  border-radius:999px;
+  background:var(--panel-strong);
+  color:var(--text);
+  font:inherit;
+  font-size:13px;
+  cursor:pointer;
+}
+.theme-toggle:hover{border-color:var(--line-strong)}
+.theme-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.theme-icon{font-size:18px;line-height:1}
 
 .eyeline{
   display:inline-flex;
@@ -357,8 +434,8 @@ body{
   position:absolute;
   inset:0;
   border-radius:999px;
-  border:1px solid var(--line);
-  background:#34435a;
+  border:1px solid var(--switch-off-border);
+  background:var(--switch-off);
   transition:background .2s ease,border-color .2s ease,box-shadow .2s ease;
 }
 
@@ -370,7 +447,8 @@ body{
   width:22px;
   height:22px;
   border-radius:50%;
-  background:var(--text);
+  background:var(--switch-thumb);
+  box-shadow:0 1px 3px rgba(14,31,52,.24);
   transition:transform .2s ease,background .2s ease;
 }
 
@@ -1201,7 +1279,8 @@ select:disabled{
 }
 
 @media (max-width:880px){
-  .hero-grid{min-height:unset}
+  .hero-grid{min-height:unset;flex-direction:column;gap:14px}
+  .theme-toggle{position:static;transform:none}
 }
 
 @media (max-width:640px){
@@ -1234,7 +1313,9 @@ select:disabled{
     <div class="hero-grid">
       <div>
         <h1>AirPlay 配置中心</h1>
+        <p class="boot-status" role="status">正在读取设备状态…</p>
       </div>
+      <button type="button" class="theme-toggle" id="theme-toggle" onclick="cycleThemeMode()"><span class="theme-icon" aria-hidden="true">◐</span><span class="theme-label">跟随系统</span></button>
     </div>
   </section>
 
@@ -2932,7 +3013,6 @@ async function loadInfo() {
 
 window.onload = function() {
   buildEQSliders();
-  loadEQ();
 
   gpioFields.forEach(function(id) {
     var input = document.getElementById(id);
@@ -2957,16 +3037,29 @@ window.onload = function() {
     refreshOTAControls();
   };
 
-  loadInfo();
-  loadAirPlayMode();
-  loadAirPlayModel();
-  loadSendspinMode();
-  loadOutputChannel();
-  loadBrightness();
-  loadAirPlayMetadataConfig();
-  loadWebLogConfig();
-  loadGPIOConfig();
   refreshOTAControls();
+  var revealed = false;
+  function revealPage() {
+    if (revealed) return;
+    revealed = true;
+    document.documentElement.classList.remove('is-hydrating');
+  }
+  var revealTimer = setTimeout(revealPage, 4000);
+  Promise.allSettled([
+    loadInfo(),
+    loadAirPlayMode(),
+    loadAirPlayModel(),
+    loadSendspinMode(),
+    loadOutputChannel(),
+    loadBrightness(),
+    loadAirPlayMetadataConfig(),
+    loadWebLogConfig(),
+    loadGPIOConfig(),
+    loadEQ()
+  ]).then(function() {
+    clearTimeout(revealTimer);
+    revealPage();
+  });
   setInterval(loadInfo, 30000);
 };
 </script>
