@@ -63,3 +63,7 @@ The branch adds bounded RIFF/WAVE PCM parsing and SSDP M-SEARCH/response primiti
 ## Experimental WAV service
 
 The opt-in `config/sdkconfig.defaults.dlna-dev` overlay enables a Wi-Fi-only prototype on port 8080 with SSDP search replies, limited SOAP transport/volume actions, HTTP WAV playback from private IPv4 hosts, and non-preemptive RTSP output ownership. It disables Sendspin and USB input for this test profile only; normal configurations stay unchanged. This is not a complete UPnP DMR: SCPD argument/state declarations, subscriptions, notifications, seek, metadata, other codecs, automatic takeover, and hardware testing remain outstanding. MiPlay is not yet integrated. Do not distribute this build as a complete three-protocol receiver.
+
+## Compressed media
+
+The experimental DLNA service now detects WAV, MP3, native FLAC and ADTS AAC from media bytes. Compressed streams use Espressif's existing Audio Codec simple decoder with bounded PSRAM buffers and the same PCM queue. Output accepts 44.1/48 kHz mono/stereo, converts PCM to 16-bit, and rejects unsupported formats/rates. Actual decoder playback and interoperability still require device tests. CastFabric (https://github.com/DjangoAILab/CastFabric, MIT) is a candidate reference for MiPlay; its legacy and Safety paths need a native port rather than its Python/FFmpeg runtime. No MiPlay code copied in this commit.

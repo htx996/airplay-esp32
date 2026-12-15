@@ -5,6 +5,9 @@
 #include "dlna_ssdp.h"
 #include "network_pcm.h"
 #include "network_wav.h"
+#include "network_simple_decoder.h"
+#include "web_server.h"
+#include "settings.h"
 #include "playback_control.h"
 #include "rtsp_server.h"
 #include "wifi.h"
@@ -53,15 +56,67 @@ static size_t render(int16_t *out, size_t frames) {
   return n;
 }
 
+typedef struct {
+  esp_http_client_handle_t http;
+  uint8_t prefix[12];
+  size_t offset;
+} media_input_t;
+
+static int media_read(void *ctx, uint8_t *dst, size_t bytes) {
+  media_input_t *in = ctx;
+  if (cancelled()) return -1;
+  if (in->offset < sizeof(in->prefix)) {
+    size_t n = sizeof(in->prefix) - in->offset;
+    if (n > bytes) n = bytes;
+    memcpy(dst, in->prefix + in->offset, n);
+    in->offset += n;
+    return (int)n;
+  }
+  int n = esp_http_client_read(in->http, (char *)dst, (int)bytes);
+  if (n == 0 && !esp_http_client_is_complete_data_received(in->http)) return -1;
+  return n;
+}
+
 static bool pull(void *ctx, void *dst, size_t bytes) {
-  char *p = dst;
-  while (bytes && !cancelled()) {
-    int n = esp_http_client_read(ctx, p, (int)bytes);
+  uint8_t *p = dst;
+  while (bytes) {
+    int n = media_read(ctx, p, bytes);
     if (n <= 0) return false;
     p += n;
     bytes -= (size_t)n;
   }
-  return bytes == 0;
+  return true;
+}
+
+static bool enqueue(void *ctx, const int16_t *pcm, size_t frames, uint32_t rate) {
+  (void)ctx;
+  if (cancelled() || (rate != 44100 && rate != 48000)) return false;
+  if (!token) {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    token = network_pcm_begin(&fifo, PLAYBACK_SOURCE_DLNA, rate);
+    xSemaphoreGive(lock);
+    if (!token) return false;
+    playback_control_set_source(PLAYBACK_SOURCE_DLNA);
+    playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_CONNECTED, NULL);
+    audio_output_set_source_rate((int)rate);
+    audio_output_flush();
+    audio_output_set_source(render);
+    playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_PLAYING, NULL);
+  }
+  while (frames && !cancelled()) {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (rate != fifo.rate) {
+      xSemaphoreGive(lock);
+      return false;
+    }
+    size_t n = paused ? 0 : network_pcm_write(&fifo, token, pcm, frames);
+    if (fifo.used >= 2048) ready = true;
+    xSemaphoreGive(lock);
+    pcm += n * 2;
+    frames -= n;
+    if (frames) vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  return frames == 0;
 }
 
 /* Restrict the experimental profile to private IPv4 HTTP media servers. */
@@ -94,58 +149,46 @@ static void media_task(void *arg) {
       .url = uri, .timeout_ms = 1500, .disable_auto_redirect = true,
       .buffer_size = 2048};
   esp_http_client_handle_t http = esp_http_client_init(&cfg);
-  network_wav_t wav;
+  media_input_t in = {.http = http, .offset = sizeof(in.prefix)};
   bool opened = http && esp_http_client_open(http, 0) == ESP_OK;
-  if (opened && esp_http_client_fetch_headers(http) >= 0 &&
+  bool ok = opened && esp_http_client_fetch_headers(http) >= 0 &&
       esp_http_client_get_status_code(http) == 200 &&
-      network_wav_open(&wav, pull, http) && !cancelled() &&
-      (wav.sample_rate == 44100 || wav.sample_rate == 48000)) {
-    xSemaphoreTake(lock, portMAX_DELAY);
-    token = network_pcm_begin(&fifo, PLAYBACK_SOURCE_DLNA, wav.sample_rate);
-    xSemaphoreGive(lock);
-    if (token) {
-      playback_control_set_source(PLAYBACK_SOURCE_DLNA);
-      playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_CONNECTED, NULL);
-      audio_output_set_source_rate((int)wav.sample_rate);
-      audio_output_flush();
-      audio_output_set_source(render);
-      playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_PLAYING, NULL);
+      pull(&in, in.prefix, sizeof(in.prefix));
+  if (ok) {
+    in.offset = 0;
+    network_codec_t codec = network_codec_detect(in.prefix, sizeof(in.prefix));
+    if (codec == NETWORK_CODEC_WAV) {
+      network_wav_t wav;
+      ok = network_wav_open(&wav, pull, &in);
       int16_t pcm[512];
-      while (!cancelled() && wav.frames_left) {
-        xSemaphoreTake(lock, portMAX_DELAY);
-        bool wait = paused || fifo.used > CAPACITY - 256;
-        xSemaphoreGive(lock);
-        if (wait) {
-          vTaskDelay(pdMS_TO_TICKS(10));
-          continue;
-        }
+      while (ok && wav.frames_left && !cancelled()) {
         size_t n = 0;
-        if (!network_wav_read(&wav, pull, http, pcm, 256, &n)) break;
-        xSemaphoreTake(lock, portMAX_DELAY);
-        network_pcm_write(&fifo, token, pcm, n);
-        if (fifo.used >= 2048 || !wav.frames_left) ready = true;
-        xSemaphoreGive(lock);
+        ok = network_wav_read(&wav, pull, &in, pcm, 256, &n) &&
+             enqueue(NULL, pcm, n, wav.sample_rate);
       }
-      while (!cancelled()) {
-        xSemaphoreTake(lock, portMAX_DELAY);
-        bool empty = fifo.used == 0;
-        ready = true;
-        xSemaphoreGive(lock);
-        if (empty) break;
-        vTaskDelay(pdMS_TO_TICKS(10));
-      }
-      audio_output_set_source(NULL);
-      audio_output_flush();
-      xSemaphoreTake(lock, portMAX_DELAY);
-      network_pcm_end(&fifo, token);
-      token = 0;
-      ready = false;
-      xSemaphoreGive(lock);
-      playback_events_clear(PLAYBACK_SOURCE_DLNA);
-      playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
+    } else {
+      ok = network_simple_decode(codec, media_read, &in, enqueue, NULL);
     }
-  } else {
-    ESP_LOGW(TAG, "HTTP open failed or unsupported WAV");
+  }
+  if (!ok) ESP_LOGW(TAG, "Media open/decode interrupted or unsupported");
+  if (token) {
+    while (!cancelled()) {
+      xSemaphoreTake(lock, portMAX_DELAY);
+      bool empty = fifo.used == 0;
+      ready = true;
+      xSemaphoreGive(lock);
+      if (empty) break;
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    audio_output_set_source(NULL);
+    audio_output_flush();
+    xSemaphoreTake(lock, portMAX_DELAY);
+    network_pcm_end(&fifo, token);
+    token = 0;
+    ready = false;
+    xSemaphoreGive(lock);
+    playback_events_clear(PLAYBACK_SOURCE_DLNA);
+    playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   }
   if (http) {
     if (opened) esp_http_client_close(http);
@@ -172,7 +215,7 @@ static esp_err_t description(httpd_req_t *r) {
   snprintf(body, sizeof(body),
       "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
       "<specVersion><major>1</major><minor>0</minor></specVersion><device>"
-      "<deviceType>" DEVICE "</deviceType><friendlyName>Han Audio WAV Dev</friendlyName>"
+      "<deviceType>" DEVICE "</deviceType><friendlyName>Han Audio DLNA Dev</friendlyName>"
       "<manufacturer>Han</manufacturer><modelName>ESP32-S3</modelName><UDN>uuid:%s</UDN>"
       "<serviceList>" SERVICE("AVTransport", AV, "av")
       SERVICE("RenderingControl", RC, "rc")
@@ -230,7 +273,7 @@ static esp_err_t control(httpd_req_t *r) {
   bool av = !strcmp(r->uri, "/dlna/av"), rc = !strcmp(r->uri, "/dlna/rc");
   const char *service = av ? AV : rc ? RC : CM;
   char header[160];
-  if (!wifi_is_connected() || r->content_len > 8192 ||
+  if (!wifi_is_connected() || !web_request_trusted(r) || r->content_len > 8192 ||
       httpd_req_get_hdr_value_str(r, "SOAPAction", header, sizeof(header)) != ESP_OK)
     return fault(r, 402);
   char *action = strchr(header, '#');
@@ -292,7 +335,7 @@ static esp_err_t control(httpd_req_t *r) {
       else playback_control_set_volume_percent((int)n);
     }
   } else if (!av && !rc && !strcmp(action, "GetProtocolInfo")) {
-    strcpy(result, "<Source></Source><Sink>http-get:*:audio/wav:*,http-get:*:audio/x-wav:*</Sink>");
+    strcpy(result, "<Source></Source><Sink>http-get:*:audio/wav:*,http-get:*:audio/x-wav:*,http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio/aac:*</Sink>");
   } else error = 401;
   xSemaphoreGive(lock);
   free(body);
@@ -376,7 +419,7 @@ esp_err_t dlna_renderer_start(void) {
     if (httpd_register_uri_handler(server, &handlers[i]) != ESP_OK) goto fail;
   }
   if (xTaskCreate(discovery, "dlna_ssdp", 6144, NULL, 4, NULL) != pdPASS) goto fail;
-  ESP_LOGI(TAG, "Experimental WAV renderer on port %d", PORT);
+  ESP_LOGI(TAG, "Experimental DLNA renderer on port %d", PORT);
   return ESP_OK;
 fail:
   if (server) { httpd_stop(server); server = NULL; }

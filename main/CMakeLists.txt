@@ -20,6 +20,7 @@ set( SRC_FILES
     "audio/audio_resample.c"
     "audio/network_pcm.c"
     "audio/network_wav.c"
+    "audio/network_decode.c"
     "network/dlna_ssdp.c"
     "rtsp/rtsp_server.c"
     "rtsp/rtsp_conn.c"
@@ -95,7 +96,7 @@ if(CONFIG_ETH_W5500_ENABLED)
 endif()
 
 if(CONFIG_DLNA_EXPERIMENTAL)
-    list(APPEND SRC_FILES "network/dlna_renderer.c")
+    list(APPEND SRC_FILES "network/dlna_renderer.c" "audio/network_simple_decoder.c")
 endif()
 
 # Sendspin player role (WebSocket + its own playout timeline)

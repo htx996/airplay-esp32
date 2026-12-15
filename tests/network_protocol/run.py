@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([
         os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
         "-Werror", "-I", str(ROOT / "main/audio"), "-I", str(ROOT / "main/network"),
+        str(ROOT / "main/audio/network_decode.c"),
         str(ROOT / "main/audio/network_wav.c"), str(ROOT / "main/network/dlna_ssdp.c"),
         str(ROOT / "tests/network_protocol/test.c"), "-o", str(binary)
     ], check=True)

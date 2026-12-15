@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dlna_ssdp.h"
 #include "network_wav.h"
+#include "network_decode.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -57,6 +58,13 @@ int main(void) {
                              "upnp:rootdevice"));
   assert(!dlna_ssdp_response(response, sizeof(response), "x\r\n", 8080,
                              "example", "upnp:rootdevice"));
-  puts("Network WAV and SSDP tests passed");
+  const uint8_t mp3[] = {0xff, 0xfb, 0x90, 0x64};
+  const uint8_t aac[] = {0xff, 0xf1, 0x50, 0x80};
+  assert(network_codec_detect(mp3, sizeof(mp3)) == NETWORK_CODEC_MP3);
+  assert(network_codec_detect(aac, sizeof(aac)) == NETWORK_CODEC_AAC);
+  assert(network_codec_detect((const uint8_t *)"fLaC", 4) == NETWORK_CODEC_FLAC);
+  assert(network_codec_detect(wav, sizeof(wav)) == NETWORK_CODEC_WAV);
+  assert(network_codec_detect(mp3, 1) == NETWORK_CODEC_UNKNOWN);
+  puts("Network WAV, codec detection and SSDP tests passed");
   return 0;
 }
