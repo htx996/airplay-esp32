@@ -59,3 +59,7 @@ Host FIFO test: python3 tests/network_pcm/run.py
 ## Development build
 
 The branch adds bounded RIFF/WAVE PCM parsing and SSDP M-SEARCH/response primitives. Neither runs a network listener yet; no DLNA device is advertised until the transport and playback ownership are connected. Host tests: `python3 tests/network_protocol/run.py`. The branch-only workflow compiles the generic ESP32-S3 image independently of the existing repository-wide format gate. It does not publish a release; the ordinary PR checks still apply.
+
+## Experimental WAV service
+
+The opt-in `config/sdkconfig.defaults.dlna-dev` overlay enables a Wi-Fi-only prototype on port 8080 with SSDP search replies, limited SOAP transport/volume actions, HTTP WAV playback from private IPv4 hosts, and non-preemptive RTSP output ownership. It disables Sendspin and USB input for this test profile only; normal configurations stay unchanged. This is not a complete UPnP DMR: SCPD argument/state declarations, subscriptions, notifications, seek, metadata, other codecs, automatic takeover, and hardware testing remain outstanding. MiPlay is not yet integrated. Do not distribute this build as a complete three-protocol receiver.

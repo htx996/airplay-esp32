@@ -1,0 +1,4 @@
+# Separate experimental profile, no change to normal boards.
+CONFIG_SENDSPIN_ENABLE=n
+CONFIG_USB_AUDIO_SINK=n
+CONFIG_DLNA_EXPERIMENTAL=y

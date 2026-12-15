@@ -659,6 +659,14 @@ menu "Airplay ESP Configuration"
                 Set to -1 to disable.
     endmenu
 
+    config DLNA_EXPERIMENTAL
+        bool "Experimental DLNA WAV renderer"
+        depends on IDF_TARGET_ESP32S3 && SPIRAM && AUDIO_OUTPUT_I2S
+        depends on !SENDSPIN_ENABLE && !USB_AUDIO_SINK && !BT_A2DP_ENABLE
+        default n
+        help
+            Initial LAN PCM/WAV profile with non-preemptive arbitration.
+
     menu "Sendspin"
         config SENDSPIN_ENABLE
             bool "Build the Sendspin player role (experimental)"

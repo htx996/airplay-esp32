@@ -4,6 +4,7 @@
 #include "rtsp_server.h"
 
 #include <errno.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdlib.h>
@@ -63,6 +64,24 @@ typedef struct {
 static client_slot_t clients[CLIENT_SLOTS] = {0};
 static int current_slot = -1; // Audio owner; control-only sessions never own it.
 static SemaphoreHandle_t claim_lock;
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+static bool network_owner;
+bool rtsp_server_claim_network_audio(void) {
+  if (!claim_lock || xSemaphoreTake(claim_lock, 0) != pdTRUE) {
+    return false;
+  }
+  bool ok = server_running && current_slot < 0 &&
+            !__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE);
+  if (ok) {
+    __atomic_store_n(&network_owner, true, __ATOMIC_RELEASE);
+  }
+  xSemaphoreGive(claim_lock);
+  return ok;
+}
+void rtsp_server_release_network_audio(void) {
+  __atomic_store_n(&network_owner, false, __ATOMIC_RELEASE);
+}
+#endif
 
 // Flag set by the play/pause button to tell the grace period loop
 // to send a DACP resume command and keep waiting for reconnect.
@@ -88,6 +107,14 @@ void airplay_set_volume(float volume_db) {
 }
 
 int32_t airplay_get_volume_q15(void) {
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  if (__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE)) {
+    float db = -15.0f;
+    settings_get_volume(&db);
+    if (db <= -30.0f) return 0;
+    return db >= 0.0f ? 32768 : (int32_t)(32768.0f * powf(10.0f, db / 20.0f));
+  }
+#endif
   if (current_slot < 0) return 16384;
   client_slot_t *c = &clients[current_slot];
   if (c->conn && !c->is_old) {
@@ -446,6 +473,12 @@ static bool wait_for_client_task_stopped(int slot_idx, int timeout_ticks) {
 bool rtsp_server_claim_audio(rtsp_conn_t *conn) {
   if (!conn || !claim_lock ||
       xSemaphoreTake(claim_lock, pdMS_TO_TICKS(4000)) != pdTRUE) return false;
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  if (__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE)) {
+    xSemaphoreGive(claim_lock);
+    return false;
+  }
+#endif
   int new_slot = -1;
   for (int i = 0; i < CLIENT_SLOTS; ++i) {
     if (clients[i].conn == conn) { new_slot = i; break; }

@@ -33,7 +33,7 @@ jobs:
           esp_idf_version: v6.1
           target: esp32s3
           command: >-
-            idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3" build &&
+            idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3;config/sdkconfig.defaults.dlna-dev" build &&
             cd build &&
             esptool.py --chip esp32s3 merge_bin --format raw -o multiprotocol-dev-esp32s3.bin $(cat flash_args)
       - uses: actions/upload-artifact@v6

@@ -94,6 +94,10 @@ if(CONFIG_ETH_W5500_ENABLED)
     list(APPEND SRC_FILES "network/ethernet.c")
 endif()
 
+if(CONFIG_DLNA_EXPERIMENTAL)
+    list(APPEND SRC_FILES "network/dlna_renderer.c")
+endif()
+
 # Sendspin player role (WebSocket + its own playout timeline)
 if(CONFIG_SENDSPIN_ENABLE)
     list(APPEND SRC_FILES "sendspin/sendspin.c")
