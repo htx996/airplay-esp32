@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dlna_ssdp.h"
+#include "dlna_event_protocol.h"
 #include "network_wav.h"
 #include "network_decode.h"
 
@@ -71,6 +72,15 @@ int main(void) {
   assert(dlna_ssdp_notify(response, sizeof(response), "192.168.1.20", 8080, uuid, udn, 0));
   assert(strstr(response, "NTS: ssdp:byebye\r\n"));
   assert(!dlna_ssdp_notify(response, 10, "192.168.1.20", 8080, uuid, udn, 1));
+  assert(dlna_event_timeout("Second-300") == 300);
+  assert(dlna_event_timeout("Second-infinite") == 1800);
+  assert(dlna_event_timeout("Second-9999999999999") == 1800);
+  assert(!dlna_event_timeout("Second-0") && !dlna_event_timeout("Second-12x"));
+  assert(dlna_event_callback("<http://192.168.1.2:8080/event>", "192.168.1.2", response, sizeof(response)));
+  assert(!strcmp(response, "http://192.168.1.2:8080/event"));
+  assert(!dlna_event_callback("<http://192.168.1.3:8080/event>", "192.168.1.2", response, sizeof(response)));
+  assert(!dlna_event_callback("<http://192.168.1.2:99999/event>", "192.168.1.2", response, sizeof(response)));
+  assert(!dlna_event_callback("<http://192.168.1.2/a><http://192.168.1.2/b>", "192.168.1.2", response, sizeof(response)));
   const uint8_t mp3[] = {0xff, 0xfb, 0x90, 0x64};
   const uint8_t aac[] = {0xff, 0xf1, 0x50, 0x80};
   assert(network_codec_detect(mp3, sizeof(mp3)) == NETWORK_CODEC_MP3);

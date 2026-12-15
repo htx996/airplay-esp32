@@ -4,6 +4,7 @@
 #include "audio_output.h"
 #include "dlna_ssdp.h"
 #include "dlna_scpd.h"
+#include "dlna_events.h"
 #include "network_output.h"
 #include "network_wav.h"
 #include "network_simple_decoder.h"
@@ -34,6 +35,7 @@
 #define RC "urn:schemas-upnp-org:service:RenderingControl:1"
 #define CM "urn:schemas-upnp-org:service:ConnectionManager:1"
 #define DEVICE "urn:schemas-upnp-org:device:MediaRenderer:1"
+#define SINK_PROTOCOLS "http-get:*:audio/wav:*,http-get:*:audio/x-wav:*,http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio/aac:*"
 static const char *TAG = "dlna";
 static SemaphoreHandle_t lock;
 static httpd_handle_t server;
@@ -160,7 +162,7 @@ static esp_err_t xml(httpd_req_t *r, const char *s) {
 #define SERVICE(kind, type, path) "<service><serviceType>" type "</serviceType>" \
  "<serviceId>urn:upnp-org:serviceId:" kind "</serviceId>" \
  "<SCPDURL>/dlna/" path ".xml</SCPDURL><controlURL>/dlna/" path "</controlURL>" \
- "<eventSubURL>/dlna/events</eventSubURL></service>"
+ "<eventSubURL>/dlna/" path "/events</eventSubURL></service>"
 static bool escape_xml(const char *src, char *dst, size_t cap) {
   size_t used = 0;
   for (; *src; src++) {
@@ -179,6 +181,55 @@ static bool escape_xml(const char *src, char *dst, size_t cap) {
   dst[used] = 0;
   return true;
 }
+static const char *transport_state_locked(void) {
+  if (!uri[0]) return "NO_MEDIA_PRESENT";
+  if (!busy || stopping || cancelled()) return "STOPPED";
+  if (network_output_is_paused(PLAYBACK_SOURCE_DLNA)) return "PAUSED_PLAYBACK";
+  return network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING";
+}
+
+static bool event_snapshot(dlna_event_service_t service, char *body, size_t cap) {
+  static const char head[] = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\">";
+  static const char tail[] = "</e:propertyset>";
+  int n;
+  if (service == DLNA_EVENTS_CM) {
+    n = snprintf(body,cap,"%s<e:property><SourceProtocolInfo></SourceProtocolInfo></e:property>"
+        "<e:property><SinkProtocolInfo>" SINK_PROTOCOLS "</SinkProtocolInfo></e:property>"
+        "<e:property><CurrentConnectionIDs>0</CurrentConnectionIDs></e:property>%s",head,tail);
+  } else if (service == DLNA_EVENTS_RC) {
+    n = snprintf(body,cap,"%s<e:property><LastChange>"
+        "&lt;Event xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/RCS/&quot;&gt;"
+        "&lt;InstanceID val=&quot;0&quot;&gt;&lt;Volume channel=&quot;Master&quot; val=&quot;%d&quot;/&gt;"
+        "&lt;/InstanceID&gt;&lt;/Event&gt;</LastChange></e:property>%s",
+        head,playback_control_get_level_percent(),tail);
+  } else {
+    char *escaped = malloc(6144), *inner = malloc(7000);
+    if (!escaped || !inner) { free(escaped);free(inner);return false; }
+    xSemaphoreTake(lock,portMAX_DELAY);
+    const char *state=transport_state_locked();
+    const char *actions=!busy || stopping ? (uri[0] ? "Play" : "") :
+      network_output_is_paused(PLAYBACK_SOURCE_DLNA) ? "Play,Stop" : "Pause,Stop";
+    bool ok=escape_xml(uri,escaped,6144);
+    int len=ok?snprintf(inner,7000,
+        "<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/AVT/\"><InstanceID val=\"0\">"
+        "<TransportState val=\"%s\"/><TransportStatus val=\"%s\"/>"
+        "<CurrentTransportActions val=\"%s\"/><AVTransportURI val=\"%s\"/>"
+        "<CurrentTrackDuration val=\"%02u:%02u:%02u\"/></InstanceID></Event>",
+        state,media_error?"ERROR_OCCURRED":"OK",actions,escaped,
+        duration_secs/3600,duration_secs/60%60,duration_secs%60):-1;
+    xSemaphoreGive(lock);
+    free(escaped);
+    if (len<0 || len>=7000) {free(inner);return false;}
+    n=snprintf(body,cap,"%s<e:property><LastChange>",head);
+    if (n<0 || (size_t)n>=cap || !escape_xml(inner,body+n,cap-(size_t)n)) {free(inner);return false;}
+    free(inner);
+    size_t used=strlen(body);
+    int rest=snprintf(body+used,cap-used,"</LastChange></e:property>%s",tail);
+    return rest>=0 && (size_t)rest<cap-used;
+  }
+  return n>=0 && (size_t)n<cap;
+}
+
 static esp_err_t description(httpd_req_t *r) {
   char body[2400], name[128], escaped[768];
   settings_get_device_name(name, sizeof(name));
@@ -313,10 +364,7 @@ static esp_err_t control(httpd_req_t *r) {
   } else if (av && !strcmp(action, "GetTransportInfo")) {
     snprintf(result, 6500, "<CurrentTransportState>%s</CurrentTransportState>"
         "<CurrentTransportStatus>%s</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
-        !uri[0] ? "NO_MEDIA_PRESENT" : !busy || stopping ? "STOPPED" :
-        network_output_is_paused(PLAYBACK_SOURCE_DLNA) ? "PAUSED_PLAYBACK" :
-        network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING",
-        media_error ? "ERROR_OCCURRED" : "OK");
+        transport_state_locked(), media_error ? "ERROR_OCCURRED" : "OK");
   } else if (av && !strcmp(action, "GetPositionInfo")) {
     unsigned pos = network_output_position_secs(PLAYBACK_SOURCE_DLNA);
     char *escaped = malloc(6144);
@@ -348,7 +396,7 @@ static esp_err_t control(httpd_req_t *r) {
       else playback_control_set_volume_percent((int)n);
     }
   } else if (!av && !rc && !strcmp(action, "GetProtocolInfo")) {
-    strcpy(result, "<Source></Source><Sink>http-get:*:audio/wav:*,http-get:*:audio/x-wav:*,http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio/aac:*</Sink>");
+    strcpy(result, "<Source></Source><Sink>" SINK_PROTOCOLS "</Sink>");
   } else error = 401;
   xSemaphoreGive(lock);
   free(body);
@@ -432,14 +480,15 @@ esp_err_t dlna_renderer_start(void) {
   snprintf(uuid, sizeof(uuid), "3ebc4380-5c63-4e8f-9a01-%02x%02x%02x%02x%02x%02x",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   if (network_output_init() != ESP_OK) return ESP_ERR_NO_MEM;
-  lock = xSemaphoreCreateMutex();
+  if (!lock) lock = xSemaphoreCreateMutex();
   if (!lock) return ESP_ERR_NO_MEM;
+  if (dlna_events_start(event_snapshot) != ESP_OK) return ESP_ERR_NO_MEM;
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = PORT;
   config.ctrl_port = 32769;
   config.stack_size = 8192;
   config.max_open_sockets = 3;
-  config.max_uri_handlers = 8;
+  config.max_uri_handlers = 14;
   config.lru_purge_enable = true;
   if (httpd_start(&server, &config) != ESP_OK) goto fail;
   const httpd_uri_t handlers[] = {
@@ -450,6 +499,12 @@ esp_err_t dlna_renderer_start(void) {
     {.uri="/dlna/av", .method=HTTP_POST, .handler=control},
     {.uri="/dlna/rc", .method=HTTP_POST, .handler=control},
     {.uri="/dlna/cm", .method=HTTP_POST, .handler=control},
+    {.uri="/dlna/av/events", .method=HTTP_SUBSCRIBE, .handler=dlna_events_subscribe},
+    {.uri="/dlna/av/events", .method=HTTP_UNSUBSCRIBE, .handler=dlna_events_unsubscribe},
+    {.uri="/dlna/rc/events", .method=HTTP_SUBSCRIBE, .handler=dlna_events_subscribe},
+    {.uri="/dlna/rc/events", .method=HTTP_UNSUBSCRIBE, .handler=dlna_events_unsubscribe},
+    {.uri="/dlna/cm/events", .method=HTTP_SUBSCRIBE, .handler=dlna_events_subscribe},
+    {.uri="/dlna/cm/events", .method=HTTP_UNSUBSCRIBE, .handler=dlna_events_unsubscribe},
   };
   for (size_t i=0; i<sizeof(handlers)/sizeof(handlers[0]); i++) {
     if (httpd_register_uri_handler(server, &handlers[i]) != ESP_OK) goto fail;
@@ -459,6 +514,6 @@ esp_err_t dlna_renderer_start(void) {
   return ESP_OK;
 fail:
   if (server) { httpd_stop(server); server = NULL; }
-  if (lock) { vSemaphoreDelete(lock); lock = NULL; }
+  // The event task owns a permanent reference to this mutex; keep it on retry.
   return ESP_FAIL;
 }
