@@ -1411,6 +1411,7 @@ select:disabled{
               <option value="0">自动匹配</option><option value="16">16-bit</option><option value="24">24-bit</option><option value="32">32-bit</option>
             </select>
           </div>
+          <div id="network-format-live" aria-live="off">当前音源：待机</div>
           <div id="network-inputs-msg" aria-live="polite"></div>
           <button class="btn btn-secondary" id="network-inputs-restart" hidden onclick="restart()">重启应用协议设置</button>
         </div>
@@ -2283,12 +2284,34 @@ function showNetworkInputs(data) {
   document.getElementById('network-inputs-restart').hidden = !data.restart_required;
   msg('network-inputs-msg', data.restart_required ? '已保存，重启后生效。' : '实验协议设置', 'ok');
 }
+async function loadNetworkFormatStatus() {
+  if (document.hidden || document.getElementById('network-inputs-control').hidden) return;
+  var el = document.getElementById('network-format-live');
+  try {
+    var response = await fetch('/api/status', {cache:'no-store'});
+    if (!response.ok) throw new Error('status');
+    var data = await response.json(), a = data.network_audio;
+    if (!a) return;
+    if (a.sample_rate && a.input_bits) {
+      el.textContent = '输入 ' + (a.sample_rate / 1000) + ' kHz / ' + a.input_bits + ' bit · ' +
+        '输出 ' + (a.output_rate / 1000) + ' kHz / ' + a.output_bits + ' bit' +
+        (a.target_rate && a.target_rate !== a.output_rate ? '（时钟切换中）' : '') +
+        ' · I2S ' + a.i2s_slot_bits + ' bit';
+    } else {
+      el.textContent = '当前音源：' + (data.state === 'idle' ? '待机' : data.source) +
+        ' · I2S ' + (a.output_rate / 1000) + ' kHz / ' + a.i2s_slot_bits + ' bit 时隙';
+    }
+  } catch (e) {
+    el.textContent = '实时音频规格暂不可用';
+  }
+}
 async function loadNetworkInputs() {
   try {
     var response = await fetch('/api/network-inputs');
     if (response.status === 404) return;
     if (!response.ok) throw new Error('读取失败');
     showNetworkInputs(await response.json());
+    await loadNetworkFormatStatus();
   } catch (e) {
     msg('network-inputs-msg', '读取协议设置失败', 'err');
   }
@@ -3122,6 +3145,7 @@ window.onload = function() {
     revealPage();
   });
   setInterval(loadInfo, 30000);
+  setInterval(loadNetworkFormatStatus, 5000);
 };
 </script>
 </body>

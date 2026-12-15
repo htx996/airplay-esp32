@@ -25,6 +25,7 @@ static network_pcm_t fifo;
 static playback_source_t owner;
 static uint64_t token;
 static bool cancelled, paused, ready, draining;
+static bool network_active;
 static uint32_t input_rate, target_rate;
 static unsigned input_bits, target_bits;
 static Resample *converter;
@@ -72,6 +73,7 @@ bool network_output_claim(playback_source_t source) {
   if (ok) {
     xSemaphoreTake(lock, portMAX_DELAY);
     owner = source;
+    __atomic_store_n(&network_active, true, __ATOMIC_RELEASE);
     token = 0;
     rendered = 0;
     input_rate = target_rate = 0;
@@ -167,7 +169,7 @@ bool network_output_render(int32_t *out, size_t frames, uint32_t rate,
                            size_t *written, unsigned *bits) {
   *written = 0;
   *bits = 32;
-  if (!lock) return false;
+  if (!lock || !__atomic_load_n(&network_active, __ATOMIC_ACQUIRE)) return false;
   if (xSemaphoreTake(lock, 0) != pdTRUE) return true;
   if (owner == PLAYBACK_SOURCE_NONE) {
     xSemaphoreGive(lock);
@@ -204,18 +206,28 @@ static bool push_native(playback_source_t source, const int32_t *pcm,
     playback_events_emit(source, PLAYBACK_EVENT_CONNECTED, NULL);
     audio_output_set_source_rate((int)rate);
     audio_output_flush();
-    /* I2S reads the Q31 FIFO directly; no int16 conversion. */
+    /* Wait for the writer to accept the requested clock. A rejected clock
+     * must not leave the producer blocked forever on a full FIFO. */
+    for (unsigned i = 0; i < 100 && audio_output_current_rate() != rate; ++i) {
+      if (network_output_cancelled(source)) return false;
+      vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    if (audio_output_current_rate() != rate) return false;
     xSemaphoreTake(lock, portMAX_DELAY);
     playback_events_emit(source, paused ? PLAYBACK_EVENT_PAUSED :
                          PLAYBACK_EVENT_PLAYING, NULL);
     xSemaphoreGive(lock);
   }
+  unsigned stalled = 0;
   while (frames && !network_output_cancelled(source)) {
     xSemaphoreTake(lock, portMAX_DELAY);
+    bool waiting_pause = paused;
     size_t n = paused ? (source == PLAYBACK_SOURCE_MIPLAY ? frames : 0) :
                        network_pcm_write(&fifo, token, pcm, frames);
     if (fifo.used >= (rate / 25u > CAPACITY / 2 ? CAPACITY / 2 : rate / 25u)) ready = true;
     xSemaphoreGive(lock);
+    if (n || waiting_pause) stalled = 0;
+    else if (++stalled >= 300) return false;
     pcm += n * 2;
     frames -= n;
     if (frames) vTaskDelay(pdMS_TO_TICKS(10));
@@ -292,6 +304,20 @@ void network_output_finish(playback_source_t source, bool drain) {
   bool mine = owner == source;
   xSemaphoreGive(lock);
   if (!mine) return;
+  if (converter && drain && !network_output_cancelled(source)) {
+    double ratio = (double)target_rate / input_rate;
+    ResampleResult result = resampleProcessInterleaved(converter, NULL, -1,
+        convert_out, CONVERT_OUT, ratio);
+    if (result.output_generated <= CONVERT_OUT) {
+      for (size_t i = 0; i < result.output_generated * 2u; ++i) {
+        float v = convert_out[i] * 2147483648.0f;
+        convert_pcm[i] = v >= 2147483648.0f ? INT32_MAX :
+                         v <= -2147483648.0f ? INT32_MIN : (int32_t)v;
+      }
+      if (result.output_generated)
+        (void)push_native(source, convert_pcm, result.output_generated, target_rate);
+    }
+  }
   converter_free();
   for (unsigned i = 0; drain && i < 300 && !network_output_cancelled(source); ++i) {
     xSemaphoreTake(lock, portMAX_DELAY);
@@ -315,6 +341,7 @@ void network_output_finish(playback_source_t source, bool drain) {
   input_rate = target_rate = 0;
   input_bits = target_bits = 0;
   owner = PLAYBACK_SOURCE_NONE;
+  __atomic_store_n(&network_active, false, __ATOMIC_RELEASE);
   rtsp_server_release_network_audio();
   xSemaphoreGive(lock);
 }

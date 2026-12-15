@@ -89,6 +89,18 @@ int main(void) {
   assert(network_codec_detect((const uint8_t *)"fLaC", 4) == NETWORK_CODEC_FLAC);
   assert(network_codec_detect(wav, sizeof(wav)) == NETWORK_CODEC_WAV);
   assert(network_codec_detect(mp3, 1) == NETWORK_CODEC_UNKNOWN);
+  const uint8_t wav24[] = {
+    'R','I','F','F', 42,0,0,0, 'W','A','V','E',
+    'f','m','t',' ',16,0,0,0, 1,0,1,0, 0x00,0x77,1,0,
+    0x00,0x65,4,0, 3,0,24,0,
+    'd','a','t','a',6,0,0,0, 0x01,0x00,0x80,0x01,0x00,0x00
+  };
+  r = (reader_t){wav24, sizeof(wav24), 0};
+  assert(network_wav_open(&fmt, pull, &r));
+  assert(fmt.sample_rate == 96000 && fmt.bits == 24);
+  assert(network_wav_read(&fmt, pull, &r, pcm, 2, &n));
+  assert(n == 2 && pcm[0] == INT32_MIN + 256 && pcm[1] == pcm[0] &&
+         pcm[2] == 256 && pcm[3] == 256);
   const uint8_t sample24[] = {0x01,0x00,0x80};
   const uint8_t sample32[] = {0x01,0x00,0x00,0x80};
   assert(network_sample_q31(sample24, 3) == INT32_MIN + 256);
