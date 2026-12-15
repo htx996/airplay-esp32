@@ -19,6 +19,8 @@ set( SRC_FILES
     "audio/audio_crypto.c"
     "audio/audio_resample.c"
     "audio/network_pcm.c"
+    "audio/network_wav.c"
+    "network/dlna_ssdp.c"
     "rtsp/rtsp_server.c"
     "rtsp/rtsp_conn.c"
     "rtsp/rtsp_message.c"

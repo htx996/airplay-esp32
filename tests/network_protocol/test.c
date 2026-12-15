@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "dlna_ssdp.h"
+#include "network_wav.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+  const uint8_t *data;
+  size_t len;
+  size_t pos;
+} reader_t;
+
+static bool pull(void *ctx, void *dst, size_t len) {
+  reader_t *r = ctx;
+  if (len > r->len - r->pos) {
+    return false;
+  }
+  memcpy(dst, r->data + r->pos, len);
+  r->pos += len;
+  return true;
+}
+
+int main(void) {
+  const uint8_t wav[] = {
+    'R','I','F','F', 40,0,0,0, 'W','A','V','E',
+    'f','m','t',' ',16,0,0,0, 1,0,1,0, 0x80,0xbb,0,0,
+    0x00,0x77,1,0, 2,0,16,0,
+    'd','a','t','a',4,0,0,0, 0,0x80,0xff,0x7f
+  };
+  reader_t r = {wav, sizeof(wav), 0};
+  network_wav_t fmt;
+  assert(network_wav_open(&fmt, pull, &r));
+  assert(fmt.sample_rate == 48000 && fmt.frames_left == 2);
+  int16_t pcm[4];
+  size_t n;
+  assert(network_wav_read(&fmt, pull, &r, pcm, 2, &n));
+  assert(n == 2 && pcm[0] == -32768 && pcm[1] == -32768 &&
+         pcm[2] == 32767 && pcm[3] == 32767);
+  assert(network_wav_read(&fmt, pull, &r, pcm, 2, &n) && !n);
+  r = (reader_t){wav, 30, 0};
+  assert(!network_wav_open(&fmt, pull, &r));
+  r = (reader_t){wav, sizeof(wav) - 1, 0};
+  assert(network_wav_open(&fmt, pull, &r));
+  assert(!network_wav_read(&fmt, pull, &r, pcm, 2, &n));
+  const char search[] = "M-SEARCH * HTTP/1.1\r\n"
+                        "MAN: \"ssdp:discover\"\r\n"
+                        "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
+  char target[100], response[512];
+  assert(dlna_ssdp_search(search, strlen(search), target, sizeof(target)));
+  assert(dlna_ssdp_response(response, sizeof(response), "192.168.1.20",
+                            8080, "example", target));
+  assert(strstr(response, "http://192.168.1.20:8080/dlna/device.xml"));
+  assert(!dlna_ssdp_search(search, strlen(search) - 1, target, sizeof(target)));
+  assert(!dlna_ssdp_response(response, 10, "192.168.1.20", 8080, "example",
+                             "upnp:rootdevice"));
+  assert(!dlna_ssdp_response(response, sizeof(response), "x\r\n", 8080,
+                             "example", "upnp:rootdevice"));
+  puts("Network WAV and SSDP tests passed");
+  return 0;
+}

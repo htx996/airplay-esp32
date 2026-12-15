@@ -1,0 +1,43 @@
+name: Multi-protocol ESP32-S3 development
+
+on:
+  push:
+    branches: [feature/airplay-miplay-dlna]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiprotocol-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 tests/network_pcm/run.py
+      - run: python3 tests/network_protocol/run.py
+
+  build-esp32s3:
+    runs-on: ubuntu-latest
+    needs: host-tests
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Build generic ESP32-S3 firmware (development only)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1
+          target: esp32s3
+          command: >-
+            idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3" build &&
+            cd build &&
+            esptool.py --chip esp32s3 merge_bin --format raw -o multiprotocol-dev-esp32s3.bin $(cat flash_args)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: multiprotocol-dev-esp32s3-NOT-RELEASE
+          path: build/multiprotocol-dev-esp32s3.bin
+          if-no-files-found: error

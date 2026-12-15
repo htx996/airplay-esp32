@@ -55,3 +55,7 @@ Wi-Fi configuration and board definitions are retained.
    Build success is not equivalent to hardware verification.
 
 Host FIFO test: python3 tests/network_pcm/run.py
+
+## Development build
+
+The branch adds bounded RIFF/WAVE PCM parsing and SSDP M-SEARCH/response primitives. Neither runs a network listener yet; no DLNA device is advertised until the transport and playback ownership are connected. Host tests: `python3 tests/network_protocol/run.py`. The branch-only workflow compiles the generic ESP32-S3 image independently of the existing repository-wide format gate. It does not publish a release; the ordinary PR checks still apply.
