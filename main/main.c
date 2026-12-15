@@ -4,6 +4,9 @@
 #include "audio_output.h"
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 #include "dlna_renderer.h"
+#ifdef CONFIG_MIPLAY_EXPERIMENTAL
+#include "miplay_receiver.h"
+#endif
 #endif
 #include "audio_receiver.h"
 #include "buttons.h"
@@ -154,6 +157,12 @@ static void start_airplay_services(void) {
   if (dlna_err != ESP_OK) {
     ESP_LOGW(TAG, "DLNA startup failed: %s", esp_err_to_name(dlna_err));
   }
+#ifdef CONFIG_MIPLAY_EXPERIMENTAL
+  esp_err_t mi_err = miplay_receiver_start();
+  if (mi_err != ESP_OK) {
+    ESP_LOGW(TAG, "MiPlay startup failed: %s", esp_err_to_name(mi_err));
+  }
+#endif
 #endif
   log_dram("airplay");
 }

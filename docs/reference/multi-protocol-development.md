@@ -75,3 +75,7 @@ DLNA now claims the common network_output sink. The sink accepts only one DLNA o
 ## MiPlay protocol implementation
 
 The bounded control header, RTP/TS packet validation, CRC, legacy hash/HMAC utilities and SafetyData AES-CBC envelope implementation follow the MIT-licensed CastFabric wire reference. License text: `licenses/CastFabric-MIT.txt`. The protocol engine is experimental: this commit does not start or advertise a MiPlay receiver. SafetyData is protocol interoperability, not a replacement for trusted-LAN isolation.
+
+## Native MiPlay runtime prototype
+
+The experimental overlay starts an additional TCP 8899 control listener and `_mi-connect._udp` announcement on the Wi-Fi interface. It implements the legacy challenge, SafetyInfo/SafetyAuth exchanges, bounded SafetyData controls, reverse three-connection WFD handshake, RTP MPEG-TS validation, AAC decoding via Espressif, metadata/volume/pause/resume, and shared PCM output. Reverse connections are restricted to the actual private IPv4 control peer. It has not been tested with a real MiPlay sender. Legacy UDP 5355 and Lyra discovery, vendor-specific encrypted media modes, multiroom timing, and compatibility across HyperOS versions are not established. MiPlay and DLNA refuse concurrent network claims; AirPlay may request takeover. Never expose these experimental services to the public Internet.

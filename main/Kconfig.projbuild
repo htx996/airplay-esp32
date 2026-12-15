@@ -667,6 +667,13 @@ menu "Airplay ESP Configuration"
         help
             Initial LAN PCM/WAV profile with non-preemptive arbitration.
 
+    config MIPLAY_EXPERIMENTAL
+        bool "Experimental MiPlay network receiver"
+        depends on DLNA_EXPERIMENTAL
+        default n
+        help
+            Native MiPlay control and reverse WFD MPEG-TS audio on trusted Wi-Fi LAN.
+
     menu "Sendspin"
         config SENDSPIN_ENABLE
             bool "Build the Sendspin player role (experimental)"

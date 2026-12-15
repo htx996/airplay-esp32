@@ -45,6 +45,7 @@ bool network_simple_decode(network_codec_t codec, network_media_read_fn read,
   case NETWORK_CODEC_MP3: type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3; break;
   case NETWORK_CODEC_AAC: type = ESP_AUDIO_SIMPLE_DEC_TYPE_AAC; break;
   case NETWORK_CODEC_FLAC: type = ESP_AUDIO_SIMPLE_DEC_TYPE_FLAC; break;
+  case NETWORK_CODEC_TS: type = ESP_AUDIO_SIMPLE_DEC_TYPE_TS; break;
   default: return false;
   }
   uint8_t *input = heap_caps_malloc(INPUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -56,7 +57,13 @@ bool network_simple_decode(network_codec_t codec, network_media_read_fn read,
   registered = true;
   if (esp_audio_simple_dec_register_default() != ESP_AUDIO_ERR_OK) goto done;
   parsers = true;
+  esp_aac_dec_cfg_t aac_cfg = {0};
+  aac_cfg.aac_plus_enable = true;
+  esp_ts_dec_cfg_t ts_cfg = {0};
+  ts_cfg.aac_plus_enable = true;
   esp_audio_simple_dec_cfg_t cfg = {.dec_type = type, .use_frame_dec = false};
+  if (codec == NETWORK_CODEC_AAC) { cfg.dec_cfg = &aac_cfg; cfg.cfg_size = sizeof(aac_cfg); }
+  if (codec == NETWORK_CODEC_TS) { cfg.dec_cfg = &ts_cfg; cfg.cfg_size = sizeof(ts_cfg); }
   if (esp_audio_simple_dec_open(&cfg, &dec) != ESP_AUDIO_ERR_OK) goto done;
   for (;;) {
     int n = read(read_ctx, input, INPUT_BYTES);
