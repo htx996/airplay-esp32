@@ -18,6 +18,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -366,7 +367,9 @@ static esp_err_t control(httpd_req_t *r) {
 
 static void discovery(void *arg) {
   (void)arg;
-  const char *targets[] = {"upnp:rootdevice", DEVICE, AV, RC, CM};
+  char udn[48];
+  snprintf(udn, sizeof(udn), "uuid:%s", uuid);
+  const char *targets[] = {"upnp:rootdevice", DEVICE, AV, RC, CM, udn};
   char ip[16], packet[2049], reply[512], target[128];
   for (;;) {
     if (!wifi_is_connected() || wifi_get_ip_str(ip, sizeof(ip)) != ESP_OK) {
@@ -385,19 +388,36 @@ static void discovery(void *arg) {
                             .imr_interface.s_addr=inet_addr(ip)};
     if (bind(fd, (struct sockaddr *)&local, sizeof(local)) == 0 &&
         setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof(group)) == 0) {
+      struct sockaddr_in multicast = {.sin_family=AF_INET, .sin_port=htons(1900),
+                                      .sin_addr.s_addr=group.imr_multiaddr.s_addr};
+      setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &group.imr_interface, sizeof(group.imr_interface));
+      int64_t next_alive = 0;
       while (wifi_is_connected()) {
+        if (esp_timer_get_time() >= next_alive) {
+          for (size_t i = 0; i < sizeof(targets)/sizeof(targets[0]); ++i) {
+            size_t len = dlna_ssdp_notify(reply, sizeof(reply), ip, PORT, uuid, targets[i], 1);
+            if (len) sendto(fd, reply, len, 0, (struct sockaddr *)&multicast, sizeof(multicast));
+          }
+          next_alive = esp_timer_get_time() + 60000000;
+        }
         char now[16];
         if (wifi_get_ip_str(now, sizeof(now)) != ESP_OK || strcmp(now, ip)) break;
         struct sockaddr_in peer;
         socklen_t size = sizeof(peer);
         int n = recvfrom(fd, packet, sizeof(packet), 0, (struct sockaddr *)&peer, &size);
         if (n <= 0 || !dlna_ssdp_search(packet, (size_t)n, target, sizeof(target))) continue;
+        uint32_t a = ntohl(peer.sin_addr.s_addr);
+        if ((a >> 24) != 10 && (a >> 20) != 0xac1 && (a >> 16) != 0xc0a8) continue;
         for (size_t i=0; i<sizeof(targets)/sizeof(targets[0]); i++) {
           if (!strcasecmp(target, "ssdp:all") || !strcasecmp(target, targets[i])) {
             size_t len = dlna_ssdp_response(reply, sizeof(reply), ip, PORT, uuid, targets[i]);
             if (len) sendto(fd, reply, len, 0, (struct sockaddr *)&peer, size);
           }
         }
+      }
+      for (size_t i = 0; i < sizeof(targets)/sizeof(targets[0]); ++i) {
+        size_t len = dlna_ssdp_notify(reply, sizeof(reply), ip, PORT, uuid, targets[i], 0);
+        if (len) sendto(fd, reply, len, 0, (struct sockaddr *)&multicast, sizeof(multicast));
       }
     }
     close(fd);

@@ -58,6 +58,19 @@ int main(void) {
                              "upnp:rootdevice"));
   assert(!dlna_ssdp_response(response, sizeof(response), "x\r\n", 8080,
                              "example", "upnp:rootdevice"));
+  const char uuid[] = "3ebc4380-5c63-4e8f-9a01-0123456789ab";
+  const char udn[] = "uuid:3ebc4380-5c63-4e8f-9a01-0123456789ab";
+  const char uuid_search[] = "M-SEARCH * HTTP/1.1\r\nMAN: \"ssdp:discover\"\r\n"
+      "ST: uuid:3ebc4380-5c63-4e8f-9a01-0123456789ab\r\n\r\n";
+  assert(dlna_ssdp_search(uuid_search, strlen(uuid_search), target, sizeof(target)));
+  assert(dlna_ssdp_response(response, sizeof(response), "192.168.1.20", 8080, uuid, udn));
+  assert(strstr(response, "USN: uuid:3ebc4380-5c63-4e8f-9a01-0123456789ab\r\n"));
+  assert(!dlna_ssdp_response(response, sizeof(response), "192.168.1.20", 8080, "other", udn));
+  assert(dlna_ssdp_notify(response, sizeof(response), "192.168.1.20", 8080, uuid, udn, 1));
+  assert(strstr(response, "NTS: ssdp:alive\r\n"));
+  assert(dlna_ssdp_notify(response, sizeof(response), "192.168.1.20", 8080, uuid, udn, 0));
+  assert(strstr(response, "NTS: ssdp:byebye\r\n"));
+  assert(!dlna_ssdp_notify(response, 10, "192.168.1.20", 8080, uuid, udn, 1));
   const uint8_t mp3[] = {0xff, 0xfb, 0x90, 0x64};
   const uint8_t aac[] = {0xff, 0xf1, 0x50, 0x80};
   assert(network_codec_detect(mp3, sizeof(mp3)) == NETWORK_CODEC_MP3);
