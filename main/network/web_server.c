@@ -35,6 +35,10 @@
 #include "playback_events.h"
 #include "audio_delay.h"
 #include "audio_output.h"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#include "network_output.h"
+#include "network_format.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -2133,6 +2137,10 @@ static const char *source_name(playback_source_t source) {
     return "usb";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "sendspin";
+  case PLAYBACK_SOURCE_MIPLAY:
+    return "miplay";
+  case PLAYBACK_SOURCE_DLNA:
+    return "dlna";
   default:
     return "";
   }
@@ -2166,6 +2174,30 @@ static esp_err_t status_handler(httpd_req_t *req) {
 
   const playback_source_t source = playback_events_active_source();
   cJSON_AddStringToObject(json, "source", source_name(source));
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  network_output_stats_t stats;
+  network_output_get_stats(&stats);
+  cJSON *net_audio = cJSON_AddObjectToObject(json, "network_audio");
+  if (net_audio) {
+    cJSON_AddStringToObject(net_audio, "owner", source_name(stats.source));
+    cJSON_AddBoolToObject(net_audio, "paused", stats.paused);
+    cJSON_AddBoolToObject(net_audio, "ready", stats.ready);
+    cJSON_AddBoolToObject(net_audio, "cancelled", stats.cancelled);
+    cJSON_AddNumberToObject(net_audio, "sample_rate", stats.sample_rate);
+    cJSON_AddNumberToObject(net_audio, "input_bits", stats.input_bits);
+    cJSON_AddNumberToObject(net_audio, "target_rate", stats.output_rate);
+    cJSON_AddNumberToObject(net_audio, "output_rate", audio_output_current_rate());
+    cJSON_AddNumberToObject(net_audio, "output_bits", stats.output_bits);
+    cJSON_AddNumberToObject(net_audio, "i2s_slot_bits", 32);
+    cJSON_AddNumberToObject(net_audio, "buffered_frames", stats.buffered_frames);
+    cJSON_AddNumberToObject(net_audio, "rendered_frames", (double)stats.rendered_frames);
+    cJSON_AddNumberToObject(net_audio, "underruns", stats.underruns);
+    cJSON_AddNumberToObject(net_audio, "claims", stats.claims);
+    cJSON_AddNumberToObject(net_audio, "rejected_claims", stats.rejected_claims);
+    cJSON_AddNumberToObject(net_audio, "free_internal_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(net_audio, "free_psram_bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  }
+#endif
   cJSON_AddStringToObject(json, "state",
                           source == PLAYBACK_SOURCE_NONE  ? "idle"
                           : playback_events_any_playing() ? "playing"
@@ -2191,6 +2223,11 @@ static esp_err_t status_handler(httpd_req_t *req) {
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
   }
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  if (settings_network_inputs_active() != settings_network_inputs_configured()) {
+    cJSON_AddItemToArray(restart, cJSON_CreateString("Network inputs"));
+  }
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   if (settings_sendspin_enabled_configured() != settings_sendspin_enabled()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("Sendspin"));
@@ -2287,6 +2324,49 @@ static esp_err_t wifi_reset_handler(httpd_req_t *req) {
 
   return ESP_OK;
 }
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+static esp_err_t network_inputs_get_handler(httpd_req_t *req) {
+  char json[256];
+  uint32_t format = settings_network_format();
+  snprintf(json, sizeof(json), "{\"success\":true,\"supported\":%u,\"configured\":%u,\"active\":%u,\"restart_required\":%s,\"rate\":%u,\"bits\":%u}",
+           (unsigned)settings_network_inputs_supported(),
+           (unsigned)settings_network_inputs_configured(),
+           (unsigned)settings_network_inputs_active(),
+           settings_network_inputs_configured() != settings_network_inputs_active() ? "true" : "false",
+           (unsigned)(format & 0xfffffu), (unsigned)(format >> 20));
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_sendstr(req, json);
+}
+
+static esp_err_t network_inputs_post_handler(httpd_req_t *req) {
+  char *body = recv_body(req, 256);
+  if (!body) return httpd_resp_send_500(req);
+  cJSON *json = cJSON_Parse(body);
+  free(body);
+  const cJSON *mask = cJSON_GetObjectItemCaseSensitive(json, "mask");
+  const cJSON *rate = cJSON_GetObjectItemCaseSensitive(json, "rate");
+  const cJSON *bits = cJSON_GetObjectItemCaseSensitive(json, "bits");
+  if ((rate || bits) && (!cJSON_IsNumber(rate) || !cJSON_IsNumber(bits) ||
+      rate->valuedouble != (double)rate->valueint || bits->valuedouble != (double)bits->valueint ||
+      !network_format_valid((uint32_t)rate->valueint, (unsigned)bits->valueint))) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid audio format");
+  }
+  if (!cJSON_IsNumber(mask) || mask->valuedouble < 0 || mask->valuedouble > 3 ||
+      mask->valuedouble != (double)mask->valueint ||
+      settings_set_network_inputs((uint8_t)mask->valueint) != ESP_OK) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid input mask or storage failure");
+  }
+  if (rate && settings_set_network_format((uint32_t)rate->valueint, (unsigned)bits->valueint) != ESP_OK) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Audio format storage failed");
+  }
+  cJSON_Delete(json);
+  return network_inputs_get_handler(req);
+}
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static esp_err_t sendspin_mode_get_handler(httpd_req_t *req) {
@@ -4214,6 +4294,13 @@ esp_err_t web_server_start(uint16_t port) {
                                     .method = HTTP_POST,
                                     .handler = system_restart_handler};
   register_uri(&system_restart_uri);
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  httpd_uri_t network_inputs_get_uri = {.uri="/api/network-inputs", .method=HTTP_GET, .handler=network_inputs_get_handler};
+  register_uri(&network_inputs_get_uri);
+  httpd_uri_t network_inputs_post_uri = {.uri="/api/network-inputs", .method=HTTP_POST, .handler=network_inputs_post_handler};
+  register_uri(&network_inputs_post_uri);
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
   httpd_uri_t sendspin_mode_get_uri = {.uri = "/api/sendspin/mode",

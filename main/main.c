@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "audio_output.h"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#include "dlna_renderer.h"
+#ifdef CONFIG_MIPLAY_EXPERIMENTAL
+#include "miplay_receiver.h"
+#endif
+#endif
 #include "audio_receiver.h"
 #include "buttons.h"
 #include "spiram_task.h"
@@ -146,6 +152,18 @@ static void start_airplay_services(void) {
   s_airplay_started = true;
   playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   ESP_LOGI(TAG, "AirPlay ready");
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  if (settings_network_inputs_active() & NETWORK_INPUT_DLNA) {
+    esp_err_t dlna_err = dlna_renderer_start();
+    if (dlna_err != ESP_OK) ESP_LOGW(TAG, "DLNA startup failed: %s", esp_err_to_name(dlna_err));
+  }
+#ifdef CONFIG_MIPLAY_EXPERIMENTAL
+  if (settings_network_inputs_active() & NETWORK_INPUT_MIPLAY) {
+    esp_err_t mi_err = miplay_receiver_start();
+    if (mi_err != ESP_OK) ESP_LOGW(TAG, "MiPlay startup failed: %s", esp_err_to_name(mi_err));
+  }
+#endif
+#endif
   log_dram("airplay");
 }
 #if defined(CONFIG_BT_A2DP_ENABLE) || defined(CONFIG_USB_AUDIO_SINK)

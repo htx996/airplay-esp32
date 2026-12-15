@@ -18,6 +18,10 @@ set( SRC_FILES
     "audio/audio_decode_worker.c"
     "audio/audio_crypto.c"
     "audio/audio_resample.c"
+    "audio/network_pcm.c"
+    "audio/network_wav.c"
+    "audio/network_decode.c"
+    "network/dlna_ssdp.c"
     "rtsp/rtsp_server.c"
     "rtsp/rtsp_conn.c"
     "rtsp/rtsp_message.c"
@@ -91,6 +95,17 @@ if(CONFIG_ETH_W5500_ENABLED)
     list(APPEND SRC_FILES "network/ethernet.c")
 endif()
 
+if(CONFIG_DLNA_EXPERIMENTAL)
+    list(APPEND SRC_FILES "network/dlna_renderer.c" "network/dlna_events.c" "network/dlna_event_protocol.c" "audio/network_simple_decoder.c" "audio/network_output.c")
+endif()
+
+if(CONFIG_DLNA_EXPERIMENTAL)
+    list(APPEND SRC_FILES "miplay/miplay_wire.c" "miplay/miplay_safety.c")
+endif()
+if(CONFIG_MIPLAY_EXPERIMENTAL)
+    list(APPEND SRC_FILES "miplay/miplay_receiver.c" "miplay/miplay_wfd.c")
+endif()
+
 # Sendspin player role (WebSocket + its own playout timeline)
 if(CONFIG_SENDSPIN_ENABLE)
     list(APPEND SRC_FILES "sendspin/sendspin.c")
@@ -109,6 +124,7 @@ set( INC_DIRS
     "hap" 
     "network"
     "sendspin"
+    "miplay"
     "usb"
 )
 

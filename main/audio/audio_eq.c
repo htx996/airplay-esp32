@@ -629,9 +629,9 @@ static void adopt(const eq_config_t *next) {
   }
 }
 
-static bool is_silent(const int16_t *buf, size_t frames) {
+static bool is_silent(const int16_t *buf, const int32_t *wide, size_t frames) {
   for (size_t i = 0; i < frames * 2; i++) {
-    if (buf[i] != 0) {
+    if (wide ? wide[i] != 0 : buf[i] != 0) {
       return false;
     }
   }
@@ -687,7 +687,7 @@ static bool settle(int ch, bool silent) {
  * Returns false, having written nothing, when the input would come out
  * unchanged. */
 static inline __attribute__((always_inline)) bool
-run(const int16_t *in, int16_t *out16, float *outf, bool as_float,
+run(const int16_t *in, const int32_t *wide, int16_t *out16, float *outf, bool as_float,
     size_t frames) {
   if (atomic_load_explicit(&s_tb_mid, memory_order_relaxed) & TB_FRESH) {
     s_tb_front = atomic_exchange(&s_tb_mid, s_tb_front) & TB_INDEX;
@@ -707,7 +707,7 @@ run(const int16_t *in, int16_t *out16, float *outf, bool as_float,
   }
   /* Sources keep writing silence while idle; once the tails have died away
    * there is nothing left to filter. Silence routes to silence. */
-  const bool silent = is_silent(in, frames);
+  const bool silent = is_silent(in, wide, frames);
   if (silent && s_resting && s_gain[0] == s_live.in_gain[0] &&
       s_gain[1] == s_live.in_gain[1]) {
     return false;
@@ -724,7 +724,7 @@ run(const int16_t *in, int16_t *out16, float *outf, bool as_float,
                      : mix == AUDIO_EQ_MIX_RIGHT ? 1.0f
                                                  : 0.0f;
     for (size_t i = 0; i < frames; i++) {
-      const float src = (float)in[i * 2] * wl + (float)in[i * 2 + 1] * wr;
+      const float src = wide ? ((float)wide[i * 2] * wl + (float)wide[i * 2 + 1] * wr) * (1.0f / 65536.0f) : (float)in[i * 2] * wl + (float)in[i * 2 + 1] * wr;
       for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
         s_gain[ch] = glide(s_gain[ch], s_live.in_gain[ch]);
         const float x = filter(s_live.svf[ch], s_ic1[ch], s_ic2[ch],
@@ -753,7 +753,7 @@ run(const int16_t *in, int16_t *out16, float *outf, bool as_float,
 
     for (size_t i = 0; i < frames; i++) {
       gain = glide(gain, target);
-      const float x = filter(f, ic1, ic2, stages, (float)in[i * 2 + ch] * gain);
+      const float x = filter(f, ic1, ic2, stages, (wide ? (float)wide[i * 2 + ch] * (1.0f / 65536.0f) : (float)in[i * 2 + ch]) * gain);
       if (as_float) {
         outf[i * 2 + ch] = x;
       } else {
@@ -772,11 +772,15 @@ void audio_eq_reset(void) {
 }
 
 void audio_eq_process(int16_t *buf, size_t frames) {
-  (void)run(buf, buf, NULL, false, frames);
+  (void)run(buf, NULL, buf, NULL, false, frames);
 }
 
 bool audio_eq_process_float(const int16_t *in, float *out, size_t frames) {
-  return run(in, NULL, out, true, frames);
+  return run(in, NULL, NULL, out, true, frames);
+}
+
+bool audio_eq_process_q31(const int32_t *in, float *out, size_t frames) {
+  return run(NULL, in, NULL, out, true, frames);
 }
 
 bool audio_eq_get_chain(int ch, tas58xx_bq_t out[AUDIO_EQ_SLOTS]) {

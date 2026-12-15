@@ -76,6 +76,8 @@ void audio_eq_process(int16_t *buf, size_t frames);
  * was: @p in is then the output as it stands.
  */
 bool audio_eq_process_float(const int16_t *in, float *out, size_t frames);
+/* Q31 input; same int16-scale floating-point output as process_float. */
+bool audio_eq_process_q31(const int32_t *in, float *out, size_t frames);
 
 /**
  * Start the next audio from rest. A source that stops mid-stream leaves its

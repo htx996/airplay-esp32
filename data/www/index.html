@@ -1390,6 +1390,31 @@ select:disabled{
           <div id="airplay-model-msg" aria-live="polite"></div>
           <button class="btn btn-secondary" id="airplay-model-restart" hidden onclick="restart()">重启以应用机型标识</button>
         </div>
+        <div class="setting-block" id="network-inputs-control" hidden>
+          <div class="runtime-control">
+            <div class="runtime-copy"><strong>DLNA</strong><span>局域网媒体投送（实验功能）</span></div>
+            <select class="channel-mode-select" id="dlna-enable" aria-label="DLNA" onchange="saveNetworkInputs()"><option value="0">关闭</option><option value="1">开启</option></select>
+          </div>
+          <div class="runtime-control" id="miplay-control">
+            <div class="runtime-copy"><strong>小米妙播</strong><span>小米设备原生音频投送（实验功能）</span></div>
+            <select class="channel-mode-select" id="miplay-enable" aria-label="小米妙播" onchange="saveNetworkInputs()"><option value="0">关闭</option><option value="1">开启</option></select>
+          </div>
+          <div class="runtime-control">
+            <div class="runtime-copy"><strong>网络音源采样率</strong><span>自动匹配或固定重采样；妙播/DLNA 下次播放生效，AirPlay 保持原生时钟。</span></div>
+            <select class="channel-mode-select" id="network-rate" aria-label="采样率" onchange="saveNetworkInputs()">
+              <option value="0">自动匹配</option><option value="44100">44.1 kHz</option><option value="48000">48 kHz</option><option value="88200">88.2 kHz</option><option value="96000">96 kHz</option><option value="176400">176.4 kHz（实验）</option><option value="192000">192 kHz（实验）</option>
+            </select>
+          </div>
+          <div class="runtime-control">
+            <div class="runtime-copy"><strong>网络音源输出精度</strong><span>32-bit I2S 时隙固定；选择有效 PCM 位深。</span></div>
+            <select class="channel-mode-select" id="network-bits" aria-label="位深" onchange="saveNetworkInputs()">
+              <option value="0">自动匹配</option><option value="16">16-bit</option><option value="24">24-bit</option><option value="32">32-bit</option>
+            </select>
+          </div>
+          <div id="network-format-live" aria-live="off">当前音源：待机</div>
+          <div id="network-inputs-msg" aria-live="polite"></div>
+          <button class="btn btn-secondary" id="network-inputs-restart" hidden onclick="restart()">重启应用协议设置</button>
+        </div>
         <div class="setting-block" id="sendspin-control" hidden>
           <div class="runtime-control">
             <div class="runtime-copy">
@@ -2249,6 +2274,64 @@ async function saveAirPlayModel() {
   }
 }
 
+function showNetworkInputs(data) {
+  document.getElementById('network-inputs-control').hidden = false;
+  document.getElementById('miplay-control').hidden = !(data.supported & 2);
+  document.getElementById('dlna-enable').value = (data.configured & 1) ? '1' : '0';
+  document.getElementById('miplay-enable').value = (data.configured & 2) ? '1' : '0';
+  document.getElementById('network-rate').value = String(data.rate || 0);
+  document.getElementById('network-bits').value = String(data.bits || 0);
+  document.getElementById('network-inputs-restart').hidden = !data.restart_required;
+  msg('network-inputs-msg', data.restart_required ? '已保存，重启后生效。' : '实验协议设置', 'ok');
+}
+async function loadNetworkFormatStatus() {
+  if (document.hidden || document.getElementById('network-inputs-control').hidden) return;
+  var el = document.getElementById('network-format-live');
+  try {
+    var response = await fetch('/api/status', {cache:'no-store'});
+    if (!response.ok) throw new Error('status');
+    var data = await response.json(), a = data.network_audio;
+    if (!a) return;
+    if (a.sample_rate && a.input_bits) {
+      el.textContent = '输入 ' + (a.sample_rate / 1000) + ' kHz / ' + a.input_bits + ' bit · ' +
+        '输出 ' + (a.output_rate / 1000) + ' kHz / ' + a.output_bits + ' bit' +
+        (a.target_rate && a.target_rate !== a.output_rate ? '（时钟切换中）' : '') +
+        ' · I2S ' + a.i2s_slot_bits + ' bit';
+    } else {
+      el.textContent = '当前音源：' + (data.state === 'idle' ? '待机' : data.source) +
+        ' · I2S ' + (a.output_rate / 1000) + ' kHz / ' + a.i2s_slot_bits + ' bit 时隙';
+    }
+  } catch (e) {
+    el.textContent = '实时音频规格暂不可用';
+  }
+}
+async function loadNetworkInputs() {
+  try {
+    var response = await fetch('/api/network-inputs');
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error('读取失败');
+    showNetworkInputs(await response.json());
+    await loadNetworkFormatStatus();
+  } catch (e) {
+    msg('network-inputs-msg', '读取协议设置失败', 'err');
+  }
+}
+async function saveNetworkInputs() {
+  var dlna = document.getElementById('dlna-enable'), mi = document.getElementById('miplay-enable');
+  var rate = document.getElementById('network-rate'), bits = document.getElementById('network-bits');
+  dlna.disabled = mi.disabled = rate.disabled = bits.disabled = true;
+  try {
+    var mask = (dlna.value === '1' ? 1 : 0) | (mi.value === '1' ? 2 : 0);
+    var response = await fetch('/api/network-inputs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mask:mask,rate:Number(rate.value),bits:Number(bits.value)})});
+    if (!response.ok) throw new Error('保存失败');
+    showNetworkInputs(await response.json());
+  } catch (e) {
+    await loadNetworkInputs();
+    msg('network-inputs-msg', '保存协议设置失败', 'err');
+  } finally {
+    dlna.disabled = mi.disabled = rate.disabled = bits.disabled = false;
+  }
+}
 async function loadSendspinMode() {
   var control = document.getElementById('sendspin-control');
   var select = document.getElementById('sendspin-enable');
@@ -3050,6 +3133,7 @@ window.onload = function() {
     loadAirPlayMode(),
     loadAirPlayModel(),
     loadSendspinMode(),
+    loadNetworkInputs(),
     loadOutputChannel(),
     loadBrightness(),
     loadAirPlayMetadataConfig(),
@@ -3061,6 +3145,7 @@ window.onload = function() {
     revealPage();
   });
   setInterval(loadInfo, 30000);
+  setInterval(loadNetworkFormatStatus, 5000);
 };
 </script>
 </body>
