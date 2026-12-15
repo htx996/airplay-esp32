@@ -471,4 +471,6 @@ uint8_t settings_network_inputs_supported(void);
 uint8_t settings_network_inputs_active(void);
 uint8_t settings_network_inputs_configured(void);
 esp_err_t settings_set_network_inputs(uint8_t mask);
+uint32_t settings_network_format(void);
+esp_err_t settings_set_network_format(uint32_t rate, unsigned bits);
 #endif

@@ -37,6 +37,7 @@
 #include "audio_output.h"
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 #include "network_output.h"
+#include "network_format.h"
 #endif
 #include "esp_app_desc.h"
 #include "esp_timer.h"
@@ -2183,6 +2184,11 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddBoolToObject(net_audio, "ready", stats.ready);
     cJSON_AddBoolToObject(net_audio, "cancelled", stats.cancelled);
     cJSON_AddNumberToObject(net_audio, "sample_rate", stats.sample_rate);
+    cJSON_AddNumberToObject(net_audio, "input_bits", stats.input_bits);
+    cJSON_AddNumberToObject(net_audio, "target_rate", stats.output_rate);
+    cJSON_AddNumberToObject(net_audio, "output_rate", audio_output_current_rate());
+    cJSON_AddNumberToObject(net_audio, "output_bits", stats.output_bits);
+    cJSON_AddNumberToObject(net_audio, "i2s_slot_bits", 32);
     cJSON_AddNumberToObject(net_audio, "buffered_frames", stats.buffered_frames);
     cJSON_AddNumberToObject(net_audio, "rendered_frames", (double)stats.rendered_frames);
     cJSON_AddNumberToObject(net_audio, "underruns", stats.underruns);
@@ -2321,27 +2327,41 @@ static esp_err_t wifi_reset_handler(httpd_req_t *req) {
 
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 static esp_err_t network_inputs_get_handler(httpd_req_t *req) {
-  char json[160];
-  snprintf(json, sizeof(json), "{\"success\":true,\"supported\":%u,\"configured\":%u,\"active\":%u,\"restart_required\":%s}",
+  char json[256];
+  uint32_t format = settings_network_format();
+  snprintf(json, sizeof(json), "{\"success\":true,\"supported\":%u,\"configured\":%u,\"active\":%u,\"restart_required\":%s,\"rate\":%u,\"bits\":%u}",
            (unsigned)settings_network_inputs_supported(),
            (unsigned)settings_network_inputs_configured(),
            (unsigned)settings_network_inputs_active(),
-           settings_network_inputs_configured() != settings_network_inputs_active() ? "true" : "false");
+           settings_network_inputs_configured() != settings_network_inputs_active() ? "true" : "false",
+           (unsigned)(format & 0xfffffu), (unsigned)(format >> 20));
   httpd_resp_set_type(req, "application/json");
   return httpd_resp_sendstr(req, json);
 }
 
 static esp_err_t network_inputs_post_handler(httpd_req_t *req) {
-  char *body = recv_body(req, 128);
+  char *body = recv_body(req, 256);
   if (!body) return httpd_resp_send_500(req);
   cJSON *json = cJSON_Parse(body);
   free(body);
   const cJSON *mask = cJSON_GetObjectItemCaseSensitive(json, "mask");
+  const cJSON *rate = cJSON_GetObjectItemCaseSensitive(json, "rate");
+  const cJSON *bits = cJSON_GetObjectItemCaseSensitive(json, "bits");
+  if ((rate || bits) && (!cJSON_IsNumber(rate) || !cJSON_IsNumber(bits) ||
+      rate->valuedouble != (double)rate->valueint || bits->valuedouble != (double)bits->valueint ||
+      !network_format_valid((uint32_t)rate->valueint, (unsigned)bits->valueint))) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid audio format");
+  }
   if (!cJSON_IsNumber(mask) || mask->valuedouble < 0 || mask->valuedouble > 3 ||
       mask->valuedouble != (double)mask->valueint ||
       settings_set_network_inputs((uint8_t)mask->valueint) != ESP_OK) {
     cJSON_Delete(json);
     return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid input mask or storage failure");
+  }
+  if (rate && settings_set_network_format((uint32_t)rate->valueint, (unsigned)bits->valueint) != ESP_OK) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Audio format storage failed");
   }
   cJSON_Delete(json);
   return network_inputs_get_handler(req);

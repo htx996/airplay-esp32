@@ -10,8 +10,10 @@ bool network_output_cancelled(playback_source_t source);
 bool network_output_started(playback_source_t source);
 void network_output_cancel(playback_source_t source);
 void network_output_pause(playback_source_t source, bool pause);
-bool network_output_push(playback_source_t source, const int16_t *pcm,
-                         size_t frames, uint32_t rate);
+bool network_output_push(playback_source_t source, const int32_t *pcm,
+                         size_t frames, uint32_t rate, unsigned bits);
+bool network_output_render(int32_t *out, size_t capacity, uint32_t rate,
+                           size_t *frames, unsigned *bits);
 void network_output_finish(playback_source_t source, bool drain);
 
 unsigned network_output_position_secs(playback_source_t source);
@@ -22,7 +24,8 @@ bool network_output_is_paused(playback_source_t source);
 typedef struct {
   playback_source_t source;
   bool paused, ready, cancelled;
-  uint32_t sample_rate;
+  uint32_t sample_rate, output_rate;
+  unsigned input_bits, output_bits;
   size_t buffered_frames;
   uint64_t rendered_frames;
   uint32_t underruns, claims, rejected_claims;

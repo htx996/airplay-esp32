@@ -660,8 +660,8 @@ menu "Airplay ESP Configuration"
     endmenu
 
     config DLNA_EXPERIMENTAL
-        bool "Experimental DLNA WAV renderer"
-        depends on IDF_TARGET_ESP32S3 && SPIRAM && AUDIO_OUTPUT_I2S
+        bool "Experimental DLNA renderer (32-bit I2S)"
+        depends on IDF_TARGET_ESP32S3 && SPIRAM && AUDIO_OUTPUT_I2S && I2S_32BIT_OUTPUT
         depends on !SENDSPIN_ENABLE && !USB_AUDIO_SINK && !BT_A2DP_ENABLE
         default n
         help

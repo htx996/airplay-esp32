@@ -3,6 +3,7 @@
 #include "dlna_event_protocol.h"
 #include "network_wav.h"
 #include "network_decode.h"
+#include "network_format.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -35,11 +36,11 @@ int main(void) {
   network_wav_t fmt;
   assert(network_wav_open(&fmt, pull, &r));
   assert(fmt.sample_rate == 48000 && fmt.frames_left == 2);
-  int16_t pcm[4];
+  int32_t pcm[4];
   size_t n;
   assert(network_wav_read(&fmt, pull, &r, pcm, 2, &n));
-  assert(n == 2 && pcm[0] == -32768 && pcm[1] == -32768 &&
-         pcm[2] == 32767 && pcm[3] == 32767);
+  assert(n == 2 && pcm[0] == INT32_MIN && pcm[1] == INT32_MIN &&
+         pcm[2] == 2147418112 && pcm[3] == 2147418112);
   assert(network_wav_read(&fmt, pull, &r, pcm, 2, &n) && !n);
   r = (reader_t){wav, 30, 0};
   assert(!network_wav_open(&fmt, pull, &r));
@@ -88,6 +89,16 @@ int main(void) {
   assert(network_codec_detect((const uint8_t *)"fLaC", 4) == NETWORK_CODEC_FLAC);
   assert(network_codec_detect(wav, sizeof(wav)) == NETWORK_CODEC_WAV);
   assert(network_codec_detect(mp3, 1) == NETWORK_CODEC_UNKNOWN);
+  const uint8_t sample24[] = {0x01,0x00,0x80};
+  const uint8_t sample32[] = {0x01,0x00,0x00,0x80};
+  assert(network_sample_q31(sample24, 3) == INT32_MIN + 256);
+  assert(network_sample_q31(sample32, 4) == INT32_MIN + 1);
+  assert(network_quantize_q31(INT32_MAX, 24) == 2147483392);
+  assert(network_quantize_q31(INT32_MIN, 16) == INT32_MIN);
+  assert(network_quantize_q31(0x12345678, 24) == 0x12345600);
+  assert(network_quantize_q31(0x12345678, 32) == 0x12345678);
+  assert(network_format_valid(192000, 24) && network_format_valid(0, 0));
+  assert(!network_format_valid(12345, 24) && !network_format_valid(44100, 20));
   puts("Network WAV, codec detection and SSDP tests passed");
   return 0;
 }

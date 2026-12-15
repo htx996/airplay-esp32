@@ -7,10 +7,10 @@
 #include <string.h>
 
 /* A power of two above AUDIO_DELAY_MAX_US at the highest output rate:
- * 2000 us at 96 kHz is 192 samples. */
-#define RING      256u
+ * 2000 us at 192 kHz is 384 samples. */
+#define RING      512u
 #define RING_MASK (RING - 1u)
-#define MAX_RATE  96000u
+#define MAX_RATE  192000u
 
 _Static_assert((uint64_t)AUDIO_DELAY_MAX_US *MAX_RATE / 1000000u < RING,
                "the ring must hold the longest delay at the highest rate");

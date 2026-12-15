@@ -80,9 +80,9 @@ static bool pull(void *ctx, void *dst, size_t bytes) {
   return true;
 }
 
-static bool enqueue(void *ctx, const int16_t *pcm, size_t frames, uint32_t rate) {
+static bool enqueue(void *ctx, const int32_t *pcm, size_t frames, uint32_t rate, unsigned bits) {
   (void)ctx;
-  return !frames || network_output_push(PLAYBACK_SOURCE_DLNA, pcm, frames, rate);
+  return !frames || network_output_push(PLAYBACK_SOURCE_DLNA, pcm, frames, rate, bits);
 }
 
 /* Restrict the experimental profile to private IPv4 HTTP media servers. */
@@ -131,11 +131,11 @@ static void media_task(void *arg) {
         duration_secs = (unsigned)(wav.frames_left / wav.sample_rate);
         xSemaphoreGive(lock);
       }
-      int16_t pcm[512];
+      int32_t pcm[512];
       while (ok && wav.frames_left && !cancelled()) {
         size_t n = 0;
         ok = network_wav_read(&wav, pull, &in, pcm, 256, &n) &&
-             enqueue(NULL, pcm, n, wav.sample_rate);
+             enqueue(NULL, pcm, n, wav.sample_rate, wav.bits);
       }
     } else {
       ok = network_simple_decode(codec, media_read, &in, enqueue, NULL);

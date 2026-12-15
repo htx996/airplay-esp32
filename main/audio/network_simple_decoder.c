@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "network_simple_decoder.h"
+#include "network_format.h"
 #include "esp_audio_simple_dec.h"
 #include "esp_audio_simple_dec_default.h"
 #include "esp_audio_dec_default.h"
@@ -14,13 +15,12 @@ static bool emit_pcm(const uint8_t *data, size_t len,
                      const esp_audio_simple_dec_info_t *info,
                      network_media_pcm_fn sink, void *ctx) {
   if ((info->channel != 1 && info->channel != 2) ||
-      (info->bits_per_sample != 16 && info->bits_per_sample != 24 &&
-       info->bits_per_sample != 32) ||
-      (info->sample_rate != 44100 && info->sample_rate != 48000)) return false;
+      !network_bits_valid(info->bits_per_sample) ||
+      !network_rate_valid(info->sample_rate)) return false;
   const unsigned bytes = info->bits_per_sample / 8;
   const unsigned stride = bytes * info->channel;
   if (len % stride) return false;
-  int16_t pcm[512];
+  int32_t pcm[512];
   while (len) {
     size_t frames = len / stride;
     if (frames > 256) frames = 256;
@@ -28,11 +28,10 @@ static bool emit_pcm(const uint8_t *data, size_t len,
       const uint8_t *p = data + i * stride;
       for (unsigned ch = 0; ch < 2; ++ch) {
         const uint8_t *s = p + (info->channel == 2 ? ch * bytes : 0);
-        unsigned raw = (unsigned)s[bytes - 2] | ((unsigned)s[bytes - 1] << 8);
-        pcm[2 * i + ch] = raw < 32768 ? (int16_t)raw : (int16_t)((int)raw - 65536);
+        pcm[2 * i + ch] = network_sample_q31(s, bytes);
       }
     }
-    if (!sink(ctx, pcm, frames, info->sample_rate)) return false;
+    if (!sink(ctx, pcm, frames, info->sample_rate, info->bits_per_sample)) return false;
     data += frames * stride;
     len -= frames * stride;
   }

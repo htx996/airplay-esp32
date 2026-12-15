@@ -55,6 +55,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_SENDSPIN       "ss_en"
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 #define NVS_KEY_NETWORK_INPUTS "net_inputs"
+#define NVS_KEY_NETWORK_FORMAT "net_format"
 #endif
 
 #define MAX_WIFI_SSID_LEN     32
@@ -293,6 +294,8 @@ static bool g_airplay_v1;
 static bool g_airplay_v1_configured;
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 static uint8_t g_network_inputs_active, g_network_inputs_configured;
+static uint32_t g_network_format;
+#include "network_format.h"
 #endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
@@ -307,6 +310,7 @@ esp_err_t settings_init(void) {
   // Load volume on init
 #ifdef CONFIG_DLNA_EXPERIMENTAL
   g_network_inputs_active = settings_network_inputs_supported();
+  __atomic_store_n(&g_network_format, 0, __ATOMIC_RELEASE);
 #endif
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
@@ -388,6 +392,10 @@ esp_err_t settings_init(void) {
     uint8_t network_inputs;
     if (nvs_get_u8(nvs, NVS_KEY_NETWORK_INPUTS, &network_inputs) == ESP_OK)
       g_network_inputs_active = network_inputs & settings_network_inputs_supported();
+    uint32_t format;
+    if (nvs_get_u32(nvs, NVS_KEY_NETWORK_FORMAT, &format) == ESP_OK &&
+        network_format_valid(format & 0xfffffu, format >> 20))
+      __atomic_store_n(&g_network_format, format, __ATOMIC_RELEASE);
     #endif
     nvs_close(nvs);
   }
@@ -1739,6 +1747,22 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
 #endif
 
 #ifdef CONFIG_DLNA_EXPERIMENTAL
+uint32_t settings_network_format(void) {
+  return __atomic_load_n(&g_network_format, __ATOMIC_ACQUIRE);
+}
+esp_err_t settings_set_network_format(uint32_t rate, unsigned bits) {
+  if (!network_format_valid(rate, bits)) return ESP_ERR_INVALID_ARG;
+  uint32_t format = rate | ((uint32_t)bits << 20);
+  if (format == settings_network_format()) return ESP_OK;
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) return err;
+  err = nvs_set_u32(nvs, NVS_KEY_NETWORK_FORMAT, format);
+  if (err == ESP_OK) err = nvs_commit(nvs);
+  nvs_close(nvs);
+  if (err == ESP_OK) __atomic_store_n(&g_network_format, format, __ATOMIC_RELEASE);
+  return err;
+}
 uint8_t settings_network_inputs_supported(void) {
 #ifdef CONFIG_MIPLAY_EXPERIMENTAL
   return NETWORK_INPUT_DLNA | NETWORK_INPUT_MIPLAY;

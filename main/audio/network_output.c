@@ -2,6 +2,9 @@
 #include "network_output.h"
 #include "audio_output.h"
 #include "network_pcm.h"
+#include "network_format.h"
+#include "resampler.h"
+#include "settings.h"
 #include "playback_control.h"
 #include "rtsp_server.h"
 #include "wifi.h"
@@ -22,10 +25,17 @@ static network_pcm_t fifo;
 static playback_source_t owner;
 static uint64_t token;
 static bool cancelled, paused, ready, draining;
+static uint32_t input_rate, target_rate;
+static unsigned input_bits, target_bits;
+static Resample *converter;
+static float *convert_in, *convert_out;
+static int32_t *convert_pcm;
+#define CONVERT_IN 128
+#define CONVERT_OUT 4096
 
 esp_err_t network_output_init(void) {
   if (lock) return ESP_OK;
-  int16_t *storage = heap_caps_malloc(CAPACITY * 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  int32_t *storage = heap_caps_malloc(CAPACITY * 2 * sizeof(int32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
   SemaphoreHandle_t serial = xSemaphoreCreateMutex();
   if (!storage || !mutex || !serial || !network_pcm_init(&fifo, storage, CAPACITY)) {
@@ -64,6 +74,8 @@ bool network_output_claim(playback_source_t source) {
     owner = source;
     token = 0;
     rendered = 0;
+    input_rate = target_rate = 0;
+    input_bits = target_bits = 0;
     claims++;
     underruns = 0;
     cancelled = paused = ready = draining = false;
@@ -151,23 +163,32 @@ void network_output_toggle_pause(playback_source_t source) {
   xSemaphoreGive(lock);
 }
 
-static size_t render(int16_t *out, size_t frames) {
-  if (xSemaphoreTake(lock, 0) != pdTRUE) return 0;
-  size_t n = ready && !paused && !cancelled ?
+bool network_output_render(int32_t *out, size_t frames, uint32_t rate,
+                           size_t *written, unsigned *bits) {
+  *written = 0;
+  *bits = 32;
+  if (!lock) return false;
+  if (xSemaphoreTake(lock, 0) != pdTRUE) return true;
+  if (owner == PLAYBACK_SOURCE_NONE) {
+    xSemaphoreGive(lock);
+    return false;
+  }
+  if (target_bits) *bits = target_bits;
+  size_t n = rate == fifo.rate && ready && !paused && !cancelled ?
              network_pcm_read(&fifo, token, out, frames) : 0;
   rendered += n;
   if (!fifo.used && !draining && ready && !paused && !cancelled) {
     if (n < frames) underruns++;
     ready = false;
   }
+  *written = n;
   xSemaphoreGive(lock);
-  return n;
+  return true;
 }
 
-bool network_output_push(playback_source_t source, const int16_t *pcm,
-                         size_t frames, uint32_t rate) {
-  if (!pcm || !frames || network_output_cancelled(source) ||
-      (rate != 44100 && rate != 48000)) return false;
+static bool push_native(playback_source_t source, const int32_t *pcm,
+                        size_t frames, uint32_t rate) {
+  if (!pcm || !frames || network_output_cancelled(source)) return false;
   xSemaphoreTake(lock, portMAX_DELAY);
   if (owner != source || cancelled) {
     xSemaphoreGive(lock);
@@ -183,7 +204,7 @@ bool network_output_push(playback_source_t source, const int16_t *pcm,
     playback_events_emit(source, PLAYBACK_EVENT_CONNECTED, NULL);
     audio_output_set_source_rate((int)rate);
     audio_output_flush();
-    audio_output_set_source(render);
+    /* I2S reads the Q31 FIFO directly; no int16 conversion. */
     xSemaphoreTake(lock, portMAX_DELAY);
     playback_events_emit(source, paused ? PLAYBACK_EVENT_PAUSED :
                          PLAYBACK_EVENT_PLAYING, NULL);
@@ -193,11 +214,73 @@ bool network_output_push(playback_source_t source, const int16_t *pcm,
     xSemaphoreTake(lock, portMAX_DELAY);
     size_t n = paused ? (source == PLAYBACK_SOURCE_MIPLAY ? frames : 0) :
                        network_pcm_write(&fifo, token, pcm, frames);
-    if (fifo.used >= 2048) ready = true;
+    if (fifo.used >= (rate / 25u > CAPACITY / 2 ? CAPACITY / 2 : rate / 25u)) ready = true;
     xSemaphoreGive(lock);
     pcm += n * 2;
     frames -= n;
     if (frames) vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  return frames == 0;
+}
+
+static void converter_free(void) {
+  if (converter) resampleFree(converter);
+  converter = NULL;
+  free(convert_in); convert_in = NULL;
+  free(convert_out); convert_out = NULL;
+  free(convert_pcm); convert_pcm = NULL;
+}
+static bool converter_init(uint32_t from, uint32_t to) {
+  if (from == to) return true;
+  converter = resampleFixedRatioInit(2, 28, 256, from, to, 0,
+      SUBSAMPLE_INTERPOLATE | INCLUDE_LOWPASS | BLACKMAN_HARRIS);
+  convert_in = heap_caps_malloc(CONVERT_IN * 2 * sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  convert_out = heap_caps_malloc(CONVERT_OUT * 2 * sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  convert_pcm = heap_caps_malloc(CONVERT_OUT * 2 * sizeof(int32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return converter && convert_in && convert_out && convert_pcm;
+}
+bool network_output_push(playback_source_t source, const int32_t *pcm,
+                         size_t frames, uint32_t rate, unsigned bits) {
+  if (!pcm || !frames || !network_rate_valid(rate) || !network_bits_valid(bits) ||
+      network_output_cancelled(source)) return false;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  if (owner != source || cancelled) {
+    xSemaphoreGive(lock);
+    return false;
+  }
+  bool first = !input_rate;
+  if (first) {
+    uint32_t format = settings_network_format();
+    input_rate = rate;
+    input_bits = bits;
+    target_rate = format & 0xfffffu;
+    target_bits = format >> 20;
+    if (!target_rate) target_rate = rate;
+    if (!target_bits) target_bits = bits;
+  }
+  bool valid = input_rate == rate && input_bits == bits;
+  uint32_t out_rate = target_rate;
+  xSemaphoreGive(lock);
+  if (!valid || (first && !converter_init(rate, out_rate))) return false;
+  if (rate == out_rate) return push_native(source, pcm, frames, rate);
+  if (!converter) return false;
+  double ratio = (double)out_rate / rate;
+  while (frames && !network_output_cancelled(source)) {
+    size_t n = frames < CONVERT_IN ? frames : CONVERT_IN;
+    for (size_t i = 0; i < n * 2; ++i)
+      convert_in[i] = (float)pcm[i] * (1.0f / 2147483648.0f);
+    ResampleResult result = resampleProcessInterleaved(converter, convert_in,
+        (int)n, convert_out, CONVERT_OUT, ratio);
+    if (result.input_used != n || result.output_generated > CONVERT_OUT) return false;
+    for (size_t i = 0; i < result.output_generated * 2u; ++i) {
+      float v = convert_out[i] * 2147483648.0f;
+      convert_pcm[i] = v >= 2147483648.0f ? INT32_MAX :
+                       v <= -2147483648.0f ? INT32_MIN : (int32_t)v;
+    }
+    if (result.output_generated && !push_native(source, convert_pcm, result.output_generated, out_rate))
+      return false;
+    pcm += n * 2;
+    frames -= n;
   }
   return frames == 0;
 }
@@ -209,6 +292,7 @@ void network_output_finish(playback_source_t source, bool drain) {
   bool mine = owner == source;
   xSemaphoreGive(lock);
   if (!mine) return;
+  converter_free();
   for (unsigned i = 0; drain && i < 300 && !network_output_cancelled(source); ++i) {
     xSemaphoreTake(lock, portMAX_DELAY);
     bool done = !fifo.used || paused;
@@ -221,7 +305,6 @@ void network_output_finish(playback_source_t source, bool drain) {
   xSemaphoreTake(lock, portMAX_DELAY);
   cancelled = true;
   if (token) {
-    audio_output_set_source(NULL);
     audio_output_flush();
     network_pcm_end(&fifo, token);
     token = 0;
@@ -229,6 +312,8 @@ void network_output_finish(playback_source_t source, bool drain) {
     playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   }
   ready = paused = draining = false;
+  input_rate = target_rate = 0;
+  input_bits = target_bits = 0;
   owner = PLAYBACK_SOURCE_NONE;
   rtsp_server_release_network_audio();
   xSemaphoreGive(lock);
@@ -243,7 +328,10 @@ void network_output_get_stats(network_output_stats_t *out) {
   out->paused = paused;
   out->ready = ready;
   out->cancelled = owner != PLAYBACK_SOURCE_NONE && cancelled;
-  out->sample_rate = token ? fifo.rate : 0;
+  out->sample_rate = input_rate;
+  out->output_rate = token ? fifo.rate : 0;
+  out->input_bits = input_bits;
+  out->output_bits = target_bits;
   out->buffered_frames = fifo.used;
   out->rendered_frames = rendered;
   out->underruns = underruns;

@@ -101,6 +101,9 @@ void audio_output_set_sample_rate(uint32_t rate);
  * The resampler is re-initialized if the rate changes.
  */
 void audio_output_set_source_rate(int rate);
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+uint32_t audio_output_current_rate(void);
+#endif
 
 /**
  * Return the I2S DMA pipeline latency in microseconds.

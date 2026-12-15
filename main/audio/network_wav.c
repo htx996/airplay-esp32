@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "network_wav.h"
+#include "network_format.h"
 
 #include <string.h>
 
@@ -78,8 +79,7 @@ bool network_wav_open(network_wav_t *wav, network_wav_read_fn read, void *ctx) {
       fmt.sample_rate = le32(data + 4);
       fmt.bits = le16(data + 14);
       if (le16(data) != 1 || (fmt.channels != 1 && fmt.channels != 2) ||
-          (fmt.bits != 16 && fmt.bits != 24) || fmt.sample_rate < 8000 ||
-          fmt.sample_rate > 192000) {
+          !network_bits_valid(fmt.bits) || !network_rate_valid(fmt.sample_rate)) {
         return false;
       }
       uint32_t align = fmt.channels * (fmt.bits / 8U);
@@ -100,25 +100,20 @@ bool network_wav_open(network_wav_t *wav, network_wav_read_fn read, void *ctx) {
   return false;
 }
 
-static int16_t sample16(const uint8_t *p, unsigned bytes) {
-  uint16_t raw = le16(p + bytes - 2);
-  return raw <= INT16_MAX ? (int16_t)raw : (int16_t)((int32_t)raw - 65536);
-}
-
 bool network_wav_read(network_wav_t *wav, network_wav_read_fn read, void *ctx,
-                      int16_t *pcm, size_t capacity, size_t *frames_read) {
+                      int32_t *pcm, size_t capacity, size_t *frames_read) {
   if (!frames_read) {
     return false;
   }
   *frames_read = 0;
   if (!wav || !read || !pcm || (wav->channels != 1 && wav->channels != 2) ||
-      (wav->bits != 16 && wav->bits != 24) ||
-      capacity > SIZE_MAX / (2 * sizeof(int16_t))) {
+      !network_bits_valid(wav->bits) ||
+      capacity > SIZE_MAX / (2 * sizeof(int32_t))) {
     return false;
   }
   unsigned bytes = wav->bits / 8U;
   unsigned align = bytes * wav->channels;
-  uint8_t input[128 * 6];
+  uint8_t input[128 * 8];
   size_t wanted = capacity < wav->frames_left ? capacity : wav->frames_left;
   while (*frames_read < wanted) {
     size_t n = wanted - *frames_read;
@@ -130,10 +125,10 @@ bool network_wav_read(network_wav_t *wav, network_wav_read_fn read, void *ctx,
     }
     for (size_t i = 0; i < n; i++) {
       const uint8_t *p = input + i * align;
-      int16_t l = sample16(p, bytes);
+      int32_t l = network_sample_q31(p, bytes);
       size_t out = 2 * (*frames_read + i);
       pcm[out] = l;
-      pcm[out + 1] = wav->channels == 2 ? sample16(p + bytes, bytes) : l;
+      pcm[out + 1] = wav->channels == 2 ? network_sample_q31(p + bytes, bytes) : l;
     }
     *frames_read += n;
     wav->frames_left -= (uint32_t)n;

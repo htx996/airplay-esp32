@@ -13,9 +13,9 @@ static size_t minimum(size_t a, size_t b) {
   return a < b ? a : b;
 }
 
-bool network_pcm_init(network_pcm_t *q, int16_t *storage, size_t capacity) {
+bool network_pcm_init(network_pcm_t *q, int32_t *storage, size_t capacity) {
   if (!q || !storage || !capacity ||
-      capacity > SIZE_MAX / (2 * sizeof(int16_t))) {
+      capacity > SIZE_MAX / (2 * sizeof(int32_t))) {
     return false;
   }
   *q = (network_pcm_t){.storage = storage, .capacity = capacity};
@@ -49,30 +49,30 @@ bool network_pcm_end(network_pcm_t *q, uint64_t token) {
 }
 
 size_t network_pcm_write(network_pcm_t *q, uint64_t token,
-                         const int16_t *samples, size_t frames) {
+                         const int32_t *samples, size_t frames) {
   if (!valid(q, token) || !samples) {
     return 0;
   }
   size_t n = minimum(frames, q->capacity - q->used);
   size_t pos = (q->read_pos + q->used) % q->capacity;
   size_t first = minimum(n, q->capacity - pos);
-  memcpy(q->storage + 2 * pos, samples, first * 2 * sizeof(int16_t));
+  memcpy(q->storage + 2 * pos, samples, first * 2 * sizeof(int32_t));
   memcpy(q->storage, samples + 2 * first,
-         (n - first) * 2 * sizeof(int16_t));
+         (n - first) * 2 * sizeof(int32_t));
   q->used += n;
   return n;
 }
 
-size_t network_pcm_read(network_pcm_t *q, uint64_t token, int16_t *samples,
+size_t network_pcm_read(network_pcm_t *q, uint64_t token, int32_t *samples,
                         size_t frames) {
   if (!valid(q, token) || !samples) {
     return 0;
   }
   size_t n = minimum(frames, q->used);
   size_t first = minimum(n, q->capacity - q->read_pos);
-  memcpy(samples, q->storage + 2 * q->read_pos, first * 2 * sizeof(int16_t));
+  memcpy(samples, q->storage + 2 * q->read_pos, first * 2 * sizeof(int32_t));
   memcpy(samples + 2 * first, q->storage,
-         (n - first) * 2 * sizeof(int16_t));
+         (n - first) * 2 * sizeof(int32_t));
   q->read_pos = (q->read_pos + n) % q->capacity;
   q->used -= n;
   return n;

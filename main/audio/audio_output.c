@@ -6,6 +6,10 @@
 
 #include "audio_delay.h"
 #include "audio_resample.h"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#include "network_output.h"
+#include "network_format.h"
+#endif
 #include "dac.h"
 #include "led.h"
 #include "settings.h"
@@ -410,6 +414,43 @@ static void feed_led(const void *words, size_t frames) {
 #endif
 }
 
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+static const void *process_network_q31(int32_t *words, size_t frames,
+                                      unsigned bits, const out_bufs_t *out) {
+  if (!audio_output_channel_mode_in_dsp()) {
+    audio_channel_mode_t mode = channel_mode;
+    for (size_t i = 0; i < frames; ++i) {
+      int32_t *p = words + i * 2;
+      if (mode == AUDIO_CHANNEL_MONO)
+        p[0] = p[1] = (int32_t)(((int64_t)p[0] + p[1]) / 2);
+      else if (mode == AUDIO_CHANNEL_LEFT) p[1] = p[0];
+      else if (mode == AUDIO_CHANNEL_RIGHT) p[0] = p[1];
+    }
+  }
+  int32_t target = airplay_get_volume_q15();
+#ifdef CONFIG_AUDIO_EQ
+  if (audio_eq_process_q31(words, out->eq, frames)) {
+    eq_volume_to_words(out->eq, frames, target, words);
+  } else
+#endif
+  {
+    for (size_t i = 0; i < frames * 2; i += 2) {
+      int32_t gain = volume_step(target);
+      words[i] = (int32_t)(((int64_t)words[i] * gain) / 32768);
+      words[i + 1] = (int32_t)(((int64_t)words[i + 1] * gain) / 32768);
+    }
+  }
+#ifndef CONFIG_AUDIO_EQ
+  (void)out;
+#endif
+  if (bits != 32) {
+    for (size_t i = 0; i < frames * 2; ++i)
+      words[i] = network_quantize_q31(words[i], bits);
+  }
+  return delayed(words, frames);
+}
+#endif
+
 static void playback_task(void *arg) {
   int16_t *pcm = malloc((size_t)(FRAME_SAMPLES + 1) * 2 * sizeof(int16_t));
   int16_t *resample_buf = malloc(MAX_RESAMPLE_FRAMES * 2 * sizeof(int16_t));
@@ -429,9 +470,8 @@ static void playback_task(void *arg) {
   while (playback_running) {
     // Retuning touches the I2S channel, so it has to happen here between
     // writes rather than in the caller's context.
-    uint32_t pending = s_pending_output_rate;
-    if (pending != 0) {
-      s_pending_output_rate = 0;
+    uint32_t pending = __atomic_exchange_n(&s_pending_output_rate, 0, __ATOMIC_ACQ_REL);
+    if (pending != 0 && pending != s_output_rate) {
       audio_output_set_sample_rate(pending);
       resample_reinit_needed = true;
     }
@@ -443,6 +483,9 @@ static void playback_task(void *arg) {
       flush_requested = false;
       audio_resample_reset();
       audio_delay_reset();
+#ifdef CONFIG_AUDIO_EQ
+      audio_eq_reset();
+#endif
       // The DMA ring is left running.  Stopping the channel to discard its
       // few milliseconds also stops the bit clock, and an amplifier that
       // mutes on a clock loss (the MAX98357A) pops when it comes back, once
@@ -451,6 +494,24 @@ static void playback_task(void *arg) {
       // pause, and the cursor counters stay continuous, which is what the
       // depth model expects.
     }
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+    size_t net_frames = 0;
+    unsigned net_bits = 32;
+    if (network_output_render(out.words, FRAME_SAMPLES, s_output_rate, &net_frames, &net_bits)) {
+      if (!net_frames) {
+        net_frames = FRAME_SAMPLES;
+        memset(out.words, 0, net_frames * OUT_FRAME_BYTES);
+      }
+      const void *words = process_network_q31(out.words, net_frames, net_bits, &out);
+      feed_led(words, net_frames);
+      if (i2s_channel_write(tx_handle, words, net_frames * OUT_FRAME_BYTES,
+                            &written, portMAX_DELAY) == ESP_OK)
+        __atomic_add_fetch(&output_submitted_frames,
+                          (uint64_t)(written / OUT_FRAME_BYTES), __ATOMIC_RELAXED);
+      taskYIELD();
+      continue;
+    }
+#endif
     size_t samples = audio_output_read_source(pcm, FRAME_SAMPLES + 1);
     if (samples > 0) {
       int16_t *play_buf = pcm;
@@ -723,9 +784,22 @@ void audio_output_set_sample_rate(uint32_t rate) {
   // An amplifier that loses its clocks while playing pops, so it is quieted
   // first; dac_on_i2s_started() below brings it back.
   dac_on_i2s_stopping();
-  i2s_channel_disable(tx_handle);
+  esp_err_t err = i2s_channel_disable(tx_handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "I2S disable failed: %s", esp_err_to_name(err));
+    dac_on_i2s_started(s_output_rate);
+    return;
+  }
   i2s_std_clk_config_t clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate);
-  i2s_channel_reconfig_std_clock(tx_handle, &clk_cfg);
+  err = i2s_channel_reconfig_std_clock(tx_handle, &clk_cfg);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "I2S clock rejected: %s", esp_err_to_name(err));
+    i2s_std_clk_config_t previous = I2S_STD_CLK_DEFAULT_CONFIG(s_output_rate);
+    (void)i2s_channel_reconfig_std_clock(tx_handle, &previous);
+    (void)i2s_channel_enable(tx_handle);
+    dac_on_i2s_started(s_output_rate);
+    return;
+  }
   s_output_rate = rate;
 #ifdef CONFIG_AUDIO_EQ
   // Corners are relative to the clock, so follow it. The stream breaks here
@@ -755,10 +829,12 @@ void audio_output_set_source_rate(int rate) {
   }
   // Prefer retuning the clock over resampling: the sinc converter costs more
   // CPU than an ESP32 has spare beside AAC decode.
-  if ((uint32_t)rate != s_output_rate) {
-    s_pending_output_rate = (uint32_t)rate;
-  }
+  __atomic_store_n(&s_pending_output_rate, (uint32_t)rate, __ATOMIC_RELEASE);
 }
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+uint32_t audio_output_current_rate(void) { return s_output_rate; }
+#endif
 
 uint32_t audio_output_get_hardware_latency_us(void) {
   // Delay between i2s_channel_write() accepting a sample and that sample

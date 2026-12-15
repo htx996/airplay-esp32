@@ -7,9 +7,9 @@
 
 int main(void) {
   network_pcm_t q;
-  int16_t storage[8];
-  int16_t in[] = {1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6};
-  int16_t out[8];
+  int32_t storage[8];
+  int32_t in[] = {1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6};
+  int32_t out[8];
   assert(!network_pcm_init(&q, storage, 0));
   assert(network_pcm_init(&q, storage, 4));
   assert(!network_pcm_begin(&q, PLAYBACK_SOURCE_AIRPLAY, 48000));

@@ -207,9 +207,9 @@ static int media_read(void *ctx,uint8_t *out,size_t capacity) {
   size_t n=s->left<capacity?s->left:capacity;
   memcpy(out,s->packet+s->offset,n);s->offset+=n;s->left-=n;return (int)n;
 }
-static bool pcm_sink(void *ctx,const int16_t *pcm,size_t frames,uint32_t rate) {
+static bool pcm_sink(void *ctx,const int32_t *pcm,size_t frames,uint32_t rate,unsigned bits) {
   wfd_t *s=ctx;
-  if(!network_output_push(PLAYBACK_SOURCE_MIPLAY,pcm,frames,rate))return false;
+  if(!network_output_push(PLAYBACK_SOURCE_MIPLAY,pcm,frames,rate,bits))return false;
   if(!s->notified){s->notified=true;s->started(s->ctx);}
   return true;
 }
