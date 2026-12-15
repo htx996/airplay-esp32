@@ -66,6 +66,7 @@ static int current_slot = -1; // Audio owner; control-only sessions never own it
 static SemaphoreHandle_t claim_lock;
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 static bool network_owner;
+static bool network_abort;
 bool rtsp_server_claim_network_audio(void) {
   if (!claim_lock || xSemaphoreTake(claim_lock, 0) != pdTRUE) {
     return false;
@@ -73,10 +74,14 @@ bool rtsp_server_claim_network_audio(void) {
   bool ok = server_running && current_slot < 0 &&
             !__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE);
   if (ok) {
+    __atomic_store_n(&network_abort, false, __ATOMIC_RELEASE);
     __atomic_store_n(&network_owner, true, __ATOMIC_RELEASE);
   }
   xSemaphoreGive(claim_lock);
   return ok;
+}
+bool rtsp_server_network_audio_cancelled(void) {
+  return __atomic_load_n(&network_abort, __ATOMIC_ACQUIRE);
 }
 void rtsp_server_release_network_audio(void) {
   __atomic_store_n(&network_owner, false, __ATOMIC_RELEASE);
@@ -475,8 +480,14 @@ bool rtsp_server_claim_audio(rtsp_conn_t *conn) {
       xSemaphoreTake(claim_lock, pdMS_TO_TICKS(4000)) != pdTRUE) return false;
 #ifdef CONFIG_DLNA_EXPERIMENTAL
   if (__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE)) {
-    xSemaphoreGive(claim_lock);
-    return false;
+    __atomic_store_n(&network_abort, true, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < 60 && __atomic_load_n(&network_owner, __ATOMIC_ACQUIRE); ++i) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE)) {
+      xSemaphoreGive(claim_lock);
+      return false;
+    }
   }
 #endif
   int new_slot = -1;

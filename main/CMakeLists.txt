@@ -96,7 +96,7 @@ if(CONFIG_ETH_W5500_ENABLED)
 endif()
 
 if(CONFIG_DLNA_EXPERIMENTAL)
-    list(APPEND SRC_FILES "network/dlna_renderer.c" "audio/network_simple_decoder.c")
+    list(APPEND SRC_FILES "network/dlna_renderer.c" "audio/network_simple_decoder.c" "audio/network_output.c")
 endif()
 
 # Sendspin player role (WebSocket + its own playout timeline)

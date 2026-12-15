@@ -3,7 +3,7 @@
 #include "dlna_renderer.h"
 #include "audio_output.h"
 #include "dlna_ssdp.h"
-#include "network_pcm.h"
+#include "network_output.h"
 #include "network_wav.h"
 #include "network_simple_decoder.h"
 #include "web_server.h"
@@ -28,7 +28,6 @@
 #include <unistd.h>
 
 #define PORT 8080
-#define CAPACITY 8192
 #define AV "urn:schemas-upnp-org:service:AVTransport:1"
 #define RC "urn:schemas-upnp-org:service:RenderingControl:1"
 #define CM "urn:schemas-upnp-org:service:ConnectionManager:1"
@@ -36,24 +35,11 @@
 static const char *TAG = "dlna";
 static SemaphoreHandle_t lock;
 static httpd_handle_t server;
-static network_pcm_t fifo;
-static uint64_t token;
-static bool busy, stopping, paused, ready;
+static bool busy, stopping, paused;
 static char uri[1024], uuid[40];
 
 static bool cancelled(void) {
-  xSemaphoreTake(lock, portMAX_DELAY);
-  bool result = stopping;
-  xSemaphoreGive(lock);
-  return result || !wifi_is_connected();
-}
-
-static size_t render(int16_t *out, size_t frames) {
-  if (xSemaphoreTake(lock, 0) != pdTRUE) return 0;
-  size_t n = ready && !paused && !stopping ?
-      network_pcm_read(&fifo, token, out, frames) : 0;
-  xSemaphoreGive(lock);
-  return n;
+  return network_output_cancelled(PLAYBACK_SOURCE_DLNA);
 }
 
 typedef struct {
@@ -90,33 +76,7 @@ static bool pull(void *ctx, void *dst, size_t bytes) {
 
 static bool enqueue(void *ctx, const int16_t *pcm, size_t frames, uint32_t rate) {
   (void)ctx;
-  if (cancelled() || (rate != 44100 && rate != 48000)) return false;
-  if (!token) {
-    xSemaphoreTake(lock, portMAX_DELAY);
-    token = network_pcm_begin(&fifo, PLAYBACK_SOURCE_DLNA, rate);
-    xSemaphoreGive(lock);
-    if (!token) return false;
-    playback_control_set_source(PLAYBACK_SOURCE_DLNA);
-    playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_CONNECTED, NULL);
-    audio_output_set_source_rate((int)rate);
-    audio_output_flush();
-    audio_output_set_source(render);
-    playback_events_emit(PLAYBACK_SOURCE_DLNA, PLAYBACK_EVENT_PLAYING, NULL);
-  }
-  while (frames && !cancelled()) {
-    xSemaphoreTake(lock, portMAX_DELAY);
-    if (rate != fifo.rate) {
-      xSemaphoreGive(lock);
-      return false;
-    }
-    size_t n = paused ? 0 : network_pcm_write(&fifo, token, pcm, frames);
-    if (fifo.used >= 2048) ready = true;
-    xSemaphoreGive(lock);
-    pcm += n * 2;
-    frames -= n;
-    if (frames) vTaskDelay(pdMS_TO_TICKS(10));
-  }
-  return frames == 0;
+  return !frames || network_output_push(PLAYBACK_SOURCE_DLNA, pcm, frames, rate);
 }
 
 /* Restrict the experimental profile to private IPv4 HTTP media servers. */
@@ -171,30 +131,11 @@ static void media_task(void *arg) {
     }
   }
   if (!ok) ESP_LOGW(TAG, "Media open/decode interrupted or unsupported");
-  if (token) {
-    while (!cancelled()) {
-      xSemaphoreTake(lock, portMAX_DELAY);
-      bool empty = fifo.used == 0;
-      ready = true;
-      xSemaphoreGive(lock);
-      if (empty) break;
-      vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    audio_output_set_source(NULL);
-    audio_output_flush();
-    xSemaphoreTake(lock, portMAX_DELAY);
-    network_pcm_end(&fifo, token);
-    token = 0;
-    ready = false;
-    xSemaphoreGive(lock);
-    playback_events_clear(PLAYBACK_SOURCE_DLNA);
-    playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
-  }
+  network_output_finish(PLAYBACK_SOURCE_DLNA, ok);
   if (http) {
     if (opened) esp_http_client_close(http);
     esp_http_client_cleanup(http);
   }
-  rtsp_server_release_network_audio();
   xSemaphoreTake(lock, portMAX_DELAY);
   busy = stopping = paused = false;
   xSemaphoreGive(lock);
@@ -302,32 +243,34 @@ static esp_err_t control(httpd_req_t *r) {
   } else if (av && !strcmp(action, "Play")) {
     if (busy && paused && !stopping) {
       paused = false;
-    } else if (busy || !uri[0] || !rtsp_server_claim_network_audio()) {
+      network_output_pause(PLAYBACK_SOURCE_DLNA, false);
+    } else if (busy || !uri[0] || !network_output_claim(PLAYBACK_SOURCE_DLNA)) {
       error = 701;
     } else {
       busy = true;
-      stopping = paused = ready = false;
+      stopping = paused = false;
       if (xTaskCreate(media_task, "dlna_media", 6144, NULL, 5, NULL) != pdPASS) {
         busy = false;
-        rtsp_server_release_network_audio();
+        network_output_finish(PLAYBACK_SOURCE_DLNA, false);
         error = 501;
       }
     }
   } else if (av && !strcmp(action, "Pause")) {
-    if (!busy || !token) error = 701;
-    else paused = true;
+    if (!busy || !network_output_started(PLAYBACK_SOURCE_DLNA)) error = 701;
+    else { paused = true; network_output_pause(PLAYBACK_SOURCE_DLNA, true); }
   } else if (av && !strcmp(action, "Stop")) {
     stopping = busy;
+    network_output_cancel(PLAYBACK_SOURCE_DLNA);
   } else if (av && !strcmp(action, "GetTransportInfo")) {
     snprintf(result, sizeof(result), "<CurrentTransportState>%s</CurrentTransportState>"
         "<CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
         !busy || stopping ? "STOPPED" : paused ? "PAUSED_PLAYBACK" :
-        token ? "PLAYING" : "TRANSITIONING");
+        network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING");
   } else if (rc && !strcmp(action, "GetVolume")) {
     snprintf(result, sizeof(result), "<CurrentVolume>%d</CurrentVolume>",
              playback_control_get_level_percent());
   } else if (rc && !strcmp(action, "SetVolume")) {
-    if (!token || !argument(body, "DesiredVolume", value, sizeof(value))) error = 701;
+    if (!network_output_started(PLAYBACK_SOURCE_DLNA) || !argument(body, "DesiredVolume", value, sizeof(value))) error = 701;
     else {
       char *end;
       long n = strtol(value, &end, 10);
@@ -395,9 +338,9 @@ esp_err_t dlna_renderer_start(void) {
   if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return ESP_FAIL;
   snprintf(uuid, sizeof(uuid), "3ebc4380-5c63-4e8f-9a01-%02x%02x%02x%02x%02x%02x",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  int16_t *storage = heap_caps_malloc(CAPACITY*4, MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+  if (network_output_init() != ESP_OK) return ESP_ERR_NO_MEM;
   lock = xSemaphoreCreateMutex();
-  if (!storage || !lock || !network_pcm_init(&fifo, storage, CAPACITY)) goto fail;
+  if (!lock) return ESP_ERR_NO_MEM;
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = PORT;
   config.ctrl_port = 32769;
@@ -424,6 +367,5 @@ esp_err_t dlna_renderer_start(void) {
 fail:
   if (server) { httpd_stop(server); server = NULL; }
   if (lock) { vSemaphoreDelete(lock); lock = NULL; }
-  free(storage);
   return ESP_FAIL;
 }

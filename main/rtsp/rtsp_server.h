@@ -15,6 +15,7 @@ bool rtsp_server_claim_audio(rtsp_conn_t *conn);
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 bool rtsp_server_claim_network_audio(void);
 void rtsp_server_release_network_audio(void);
+bool rtsp_server_network_audio_cancelled(void);
 #endif
 
 /**

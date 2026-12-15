@@ -67,3 +67,7 @@ The opt-in `config/sdkconfig.defaults.dlna-dev` overlay enables a Wi-Fi-only pro
 ## Compressed media
 
 The experimental DLNA service now detects WAV, MP3, native FLAC and ADTS AAC from media bytes. Compressed streams use Espressif's existing Audio Codec simple decoder with bounded PSRAM buffers and the same PCM queue. Output accepts 44.1/48 kHz mono/stereo, converts PCM to 16-bit, and rejects unsupported formats/rates. Actual decoder playback and interoperability still require device tests. CastFabric (https://github.com/DjangoAILab/CastFabric, MIT) is a candidate reference for MiPlay; its legacy and Safety paths need a native port rather than its Python/FFmpeg runtime. No MiPlay code copied in this commit.
+
+## Shared experimental output
+
+DLNA now claims the common network_output sink. The sink accepts only one DLNA or MiPlay source and retains the existing I2S/EQ path. An incoming AirPlay audio claim requests network cancellation and waits up to three seconds before refusing the claim; the network task releases ownership only after detaching its renderer. This is AirPlay-priority arbitration, not arbitrary all-source preemption. The experiment still excludes Sendspin and USB input; those remain unchanged in normal profiles.
