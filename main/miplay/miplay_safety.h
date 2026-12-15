@@ -30,3 +30,6 @@ bool miplay_envelope_payload(const uint8_t *data, size_t size, const char *tag,
                              const uint8_t **payload, size_t *length);
 bool miplay_safety_digest(const miplay_safety_t *s, const char *challenge,
                           unsigned mode, char out[65]);
+
+/* Known-answer startup test for the target's PSA implementation. */
+bool miplay_safety_selftest(void);

@@ -148,3 +148,36 @@ bool miplay_safety_digest(const miplay_safety_t *s,const char *challenge,unsigne
   } else if(mode!=0) return false;
   return miplay_hmac_hex(PSA_ALG_SHA_256,key,n,(const uint8_t *)challenge,strlen(challenge),out);
 }
+
+bool miplay_safety_selftest(void) {
+  miplay_safety_t tx, rx;
+  char legacy_key[33], digest[65];
+  const char *endpoint = "192.168.10.78899192.168.10.2043720";
+  if (!miplay_safety_init(&tx, endpoint) ||
+      !miplay_secure_equal(tx.key, "a565e5251cce7d9995e34b18bb656c33", 32) ||
+      !miplay_md_hex(PSA_ALG_MD5, (const uint8_t *)"0.0.0.0", 7, legacy_key) ||
+      !miplay_hmac_hex(PSA_ALG_SHA_1, (const uint8_t *)legacy_key, 32,
+                       (const uint8_t *)"123456789012345", 15, digest) ||
+      strcmp(digest, "3bc94de4f054fc1c5bfcc839ec4c66774bf8d3bc") ||
+      !miplay_safety_digest(&tx, "0123456789abcdef0123456789abcdef", 0, digest) ||
+      strcmp(digest, "e9f63431173d3bbd15f80fc1ff79c6a0cfca6b5d06236bafc5168b457678e63a")) return false;
+  rx = tx;
+  memcpy(rx.rx_iv, tx.tx_iv, 16);
+  rx.rx_selected = true;
+  static const uint8_t expected[][16] = {
+      {0xd5,0xd6,0x0c,0x61,0x0f,0x6f,0x6b,0x05,0x58,0x8c,0x27,0x5c,0x85,0x72,0x69,0x05},
+      {0x7b,0xd9,0x6c,0xbc,0x61,0x36,0x56,0x86,0xb4,0xf0,0x5e,0x28,0x1d,0xb0,0xf3,0x7b},
+  };
+  const char *messages[] = {"first", "second", ""};
+  uint8_t wire[48], plain[32];
+  size_t n;
+  for (unsigned i = 0; i < 3; ++i) {
+    size_t len = strlen(messages[i]);
+    size_t w = miplay_safety_wrap(&tx, (const uint8_t *)messages[i], len, wire, sizeof(wire));
+    if (w != 25 || (i < 2 && memcmp(wire + 9, expected[i], 16))) return false;
+    if (!miplay_safety_unwrap(&rx, wire, w, plain, sizeof(plain), &n, NULL) ||
+        n != len || memcmp(plain, messages[i], len)) return false;
+  }
+  wire[24] ^= 1;
+  return !miplay_safety_unwrap(&rx, wire, 25, plain, sizeof(plain), &n, NULL);
+}

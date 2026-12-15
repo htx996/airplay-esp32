@@ -20,6 +20,7 @@ jobs:
       - run: python3 tests/network_pcm/run.py
       - run: python3 tests/network_protocol/run.py
       - run: python3 tests/miplay_wire/run.py
+      - run: python3 -m py_compile tests/hardware/dlna_smoke.py
 
   build-esp32s3:
     runs-on: ubuntu-latest

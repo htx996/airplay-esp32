@@ -11,11 +11,13 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <stdlib.h>
+#include <string.h>
 
 #define CAPACITY 8192
 
 static SemaphoreHandle_t lock, claim_serial;
 static uint64_t rendered;
+static uint32_t underruns, claims, rejected_claims;
 static network_pcm_t fifo;
 static playback_source_t owner;
 static uint64_t token;
@@ -62,7 +64,14 @@ bool network_output_claim(playback_source_t source) {
     owner = source;
     token = 0;
     rendered = 0;
+    claims++;
+    underruns = 0;
     cancelled = paused = ready = draining = false;
+    xSemaphoreGive(lock);
+  }
+  if (!ok) {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    rejected_claims++;
     xSemaphoreGive(lock);
   }
   xSemaphoreGive(claim_serial);
@@ -147,7 +156,10 @@ static size_t render(int16_t *out, size_t frames) {
   size_t n = ready && !paused && !cancelled ?
              network_pcm_read(&fifo, token, out, frames) : 0;
   rendered += n;
-  if (!fifo.used && !draining) ready = false;
+  if (!fifo.used && !draining && ready && !paused && !cancelled) {
+    if (n < frames) underruns++;
+    ready = false;
+  }
   xSemaphoreGive(lock);
   return n;
 }
@@ -219,5 +231,23 @@ void network_output_finish(playback_source_t source, bool drain) {
   ready = paused = draining = false;
   owner = PLAYBACK_SOURCE_NONE;
   rtsp_server_release_network_audio();
+  xSemaphoreGive(lock);
+}
+
+void network_output_get_stats(network_output_stats_t *out) {
+  if (!out) return;
+  memset(out, 0, sizeof(*out));
+  if (!lock) return;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  out->source = owner;
+  out->paused = paused;
+  out->ready = ready;
+  out->cancelled = owner != PLAYBACK_SOURCE_NONE && cancelled;
+  out->sample_rate = token ? fifo.rate : 0;
+  out->buffered_frames = fifo.used;
+  out->rendered_frames = rendered;
+  out->underruns = underruns;
+  out->claims = claims;
+  out->rejected_claims = rejected_claims;
   xSemaphoreGive(lock);
 }

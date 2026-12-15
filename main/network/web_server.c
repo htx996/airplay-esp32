@@ -35,6 +35,9 @@
 #include "playback_events.h"
 #include "audio_delay.h"
 #include "audio_output.h"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#include "network_output.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -2170,6 +2173,25 @@ static esp_err_t status_handler(httpd_req_t *req) {
 
   const playback_source_t source = playback_events_active_source();
   cJSON_AddStringToObject(json, "source", source_name(source));
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  network_output_stats_t stats;
+  network_output_get_stats(&stats);
+  cJSON *net_audio = cJSON_AddObjectToObject(json, "network_audio");
+  if (net_audio) {
+    cJSON_AddStringToObject(net_audio, "owner", source_name(stats.source));
+    cJSON_AddBoolToObject(net_audio, "paused", stats.paused);
+    cJSON_AddBoolToObject(net_audio, "ready", stats.ready);
+    cJSON_AddBoolToObject(net_audio, "cancelled", stats.cancelled);
+    cJSON_AddNumberToObject(net_audio, "sample_rate", stats.sample_rate);
+    cJSON_AddNumberToObject(net_audio, "buffered_frames", stats.buffered_frames);
+    cJSON_AddNumberToObject(net_audio, "rendered_frames", (double)stats.rendered_frames);
+    cJSON_AddNumberToObject(net_audio, "underruns", stats.underruns);
+    cJSON_AddNumberToObject(net_audio, "claims", stats.claims);
+    cJSON_AddNumberToObject(net_audio, "rejected_claims", stats.rejected_claims);
+    cJSON_AddNumberToObject(net_audio, "free_internal_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    cJSON_AddNumberToObject(net_audio, "free_psram_bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  }
+#endif
   cJSON_AddStringToObject(json, "state",
                           source == PLAYBACK_SOURCE_NONE  ? "idle"
                           : playback_events_any_playing() ? "playing"
@@ -2195,6 +2217,11 @@ static esp_err_t status_handler(httpd_req_t *req) {
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
   }
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  if (settings_network_inputs_active() != settings_network_inputs_configured()) {
+    cJSON_AddItemToArray(restart, cJSON_CreateString("Network inputs"));
+  }
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   if (settings_sendspin_enabled_configured() != settings_sendspin_enabled()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("Sendspin"));

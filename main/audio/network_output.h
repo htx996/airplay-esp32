@@ -18,3 +18,13 @@ unsigned network_output_position_secs(playback_source_t source);
 void network_output_toggle_pause(playback_source_t source);
 
 bool network_output_is_paused(playback_source_t source);
+
+typedef struct {
+  playback_source_t source;
+  bool paused, ready, cancelled;
+  uint32_t sample_rate;
+  size_t buffered_frames;
+  uint64_t rendered_frames;
+  uint32_t underruns, claims, rejected_claims;
+} network_output_stats_t;
+void network_output_get_stats(network_output_stats_t *out);

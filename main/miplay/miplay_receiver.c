@@ -431,6 +431,11 @@ static void listen_task(void *ctx) {
 }
 esp_err_t miplay_receiver_start(void) {
   if(started)return ESP_OK;
+  if(!miplay_safety_selftest()) {
+    ESP_LOGE(TAG,"MiPlay PSA cryptographic self-test failed; receiver not advertised");
+    return ESP_FAIL;
+  }
+  ESP_LOGI(TAG,"MiPlay PSA cryptographic self-test passed");
   if(network_output_init()!=ESP_OK)return ESP_ERR_NO_MEM;
   client_slots=xSemaphoreCreateCounting(3,3);
   media_slot=xSemaphoreCreateMutex();
