@@ -2133,6 +2133,10 @@ static const char *source_name(playback_source_t source) {
     return "usb";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "sendspin";
+  case PLAYBACK_SOURCE_MIPLAY:
+    return "miplay";
+  case PLAYBACK_SOURCE_DLNA:
+    return "dlna";
   default:
     return "";
   }

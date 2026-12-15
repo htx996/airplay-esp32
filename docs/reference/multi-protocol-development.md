@@ -1,0 +1,57 @@
+# AirPlay 2 + MiPlay + DLNA development
+
+Status: initial infrastructure only. Neither new protocol is advertised or
+started yet. Existing AirPlay, HomeKit, Sendspin, Bluetooth, USB, OTA, EQ,
+Wi-Fi configuration and board definitions are retained.
+
+## Architecture
+
+- Preserve the existing output engine and DAC initialization. Reuse
+  audio_output_set_source and audio_output_set_source_rate for a network
+  renderer; do not create another I2S channel.
+- Separate discovery/listening from playback ownership. A successful stream
+  start, not discovery, may acquire the output. Serialize transitions in a
+  control task. Stop the previous producer, flush its PCM and stale metadata,
+  configure the sample rate and resume playback. Keep USB/Bluetooth and
+  AirPlay/Sendspin handover behavior intact. Initial policy: refuse a new
+  network stream until the active owner has stopped; add preemption only
+  after the callbacks have been integrated and tested.
+- network_pcm is a bounded, caller-serialized, stereo int16 FIFO with session
+  tokens for the two new inputs. It is not a global DAC arbiter. Tokens
+  prevent a late disconnect or data callback from an old session touching a
+  subsequent session. Allocate buffers in PSRAM when supported. Never block
+  the playback task on network reads.
+- Emit playback_events for the owning source and route transport commands
+  only to that source. Existing enum values are preserved.
+
+## Candidate sources and license gates
+
+- MYHealer/miplay-mini-amp: AGPL-3.0 plus README non-commercial/research
+  statements. The current GPL-3.0-or-later firmware includes an Espressif
+  binary-component exception. Review permission, provenance and combined
+  distribution obligations before incorporating any MiPlay implementation.
+  Its callback API includes PCM, lifecycle, metadata and volume.
+- MYHealer/dlna-esp32: no repository-level license was identified; do not
+  copy its code without permission.
+- imalexgao/esp32-s3-airplay-dlna-receiver: repository LICENSE restricts
+  commercial use. Do not copy it into the GPL branch. Implement DLNA using
+  public UPnP specifications and licensed existing decoder APIs.
+- No external protocol source code is incorporated in this initial commit.
+
+## Acceptance gates
+
+1. DLNA: SSDP discovery, device/service descriptions, AVTransport,
+   RenderingControl, ConnectionManager; bounded HTTP media reader,
+   format detection, decoding, pause/stop/seek as supported, DIDL metadata.
+2. MiPlay: discovery, control, session and media decoding, transport and
+   metadata; test device compatibility on real Xiaomi phones.
+3. Lifecycle: repeat start/stop, network loss/reconnect, stale callbacks,
+   source switch, sample-rate switch; no second DAC or I2S instance.
+4. UI: actual active protocol, enable settings and playback metadata. Never
+   display either protocol as available before its service starts.
+5. ESP32-S3 test build, OTA partition fit and internal/PSRAM low-water marks.
+   Test Apple Home pairing, AirPlay realtime/buffered sync, EQ, OTA,
+   existing inputs and at least one hour of playback per new protocol.
+   Build success is not equivalent to hardware verification.
+
+Host FIFO test: python3 tests/network_pcm/run.py
