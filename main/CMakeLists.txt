@@ -99,6 +99,10 @@ if(CONFIG_DLNA_EXPERIMENTAL)
     list(APPEND SRC_FILES "network/dlna_renderer.c" "audio/network_simple_decoder.c" "audio/network_output.c")
 endif()
 
+if(CONFIG_DLNA_EXPERIMENTAL)
+    list(APPEND SRC_FILES "miplay/miplay_wire.c" "miplay/miplay_safety.c")
+endif()
+
 # Sendspin player role (WebSocket + its own playout timeline)
 if(CONFIG_SENDSPIN_ENABLE)
     list(APPEND SRC_FILES "sendspin/sendspin.c")
@@ -117,6 +121,7 @@ set( INC_DIRS
     "hap" 
     "network"
     "sendspin"
+    "miplay"
     "usb"
 )
 

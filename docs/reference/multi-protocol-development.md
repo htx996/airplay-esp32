@@ -71,3 +71,7 @@ The experimental DLNA service now detects WAV, MP3, native FLAC and ADTS AAC fro
 ## Shared experimental output
 
 DLNA now claims the common network_output sink. The sink accepts only one DLNA or MiPlay source and retains the existing I2S/EQ path. An incoming AirPlay audio claim requests network cancellation and waits up to three seconds before refusing the claim; the network task releases ownership only after detaching its renderer. This is AirPlay-priority arbitration, not arbitrary all-source preemption. The experiment still excludes Sendspin and USB input; those remain unchanged in normal profiles.
+
+## MiPlay protocol implementation
+
+The bounded control header, RTP/TS packet validation, CRC, legacy hash/HMAC utilities and SafetyData AES-CBC envelope implementation follow the MIT-licensed CastFabric wire reference. License text: `licenses/CastFabric-MIT.txt`. The protocol engine is experimental: this commit does not start or advertise a MiPlay receiver. SafetyData is protocol interoperability, not a replacement for trusted-LAN isolation.

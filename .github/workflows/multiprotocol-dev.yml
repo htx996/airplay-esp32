@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v6
       - run: python3 tests/network_pcm/run.py
       - run: python3 tests/network_protocol/run.py
+      - run: python3 tests/miplay_wire/run.py
 
   build-esp32s3:
     runs-on: ubuntu-latest
