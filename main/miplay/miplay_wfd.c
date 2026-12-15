@@ -113,7 +113,11 @@ static bool number(const char *s,unsigned limit,unsigned *n) {
     if(*s<'0'||*s>'9'||v>(limit-(unsigned)(*s-'0'))/10)return false;
     v=v*10+(unsigned)(*s-'0');
   }
-  if(v>limit)return false;*n=v;return true;
+  if (v > limit) {
+    return false;
+  }
+  *n = v;
+  return true;
 }
 static bool message(wfd_t *s,unsigned *seq) {
   size_t n=0;

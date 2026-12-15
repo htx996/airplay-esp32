@@ -83,3 +83,7 @@ The experimental overlay starts an additional TCP 8899 control listener and `_mi
 ## Protocol selection and takeover
 
 The experimental WebUI exposes separate NVS-backed DLNA and MiPlay settings, applied on restart. The shared status shell labels both inputs. A new network playback claim requests the previous network source to cancel, or uses the existing AirPlay RTSP client teardown path before claiming output. AirPlay likewise cancels a network source before taking the audio path. All waits are bounded; a timeout refuses the new source instead of mixing two writers. Buttons provide local pause/volume control; protocol-specific remote skip and remote pause synchronization are not established. Normal board profiles are unchanged.
+
+## ESP-IDF v6.1 crypto compatibility
+
+MiPlay uses PSA hash, HMAC and multipart AES-CBC instead of removed Mbed TLS legacy headers. CBC carries the last ciphertext block between records and retains zero padding and CRC behavior. The Base64 announcement uses the existing firmware encoder. No crypto or compiler warning checks are disabled. Hardware interoperability must still be verified.

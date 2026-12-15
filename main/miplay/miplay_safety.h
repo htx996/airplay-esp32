@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "psa/crypto.h"
 
 typedef struct {
   uint8_t key[32], tx_iv[16], rx_iv[16];
@@ -14,8 +15,8 @@ typedef struct {
   uint16_t peer_seq;
 } miplay_safety_t;
 
-bool miplay_md_hex(int type, const uint8_t *data, size_t size, char *out);
-bool miplay_hmac_hex(int type, const uint8_t *key, size_t key_len,
+bool miplay_md_hex(psa_algorithm_t type, const uint8_t *data, size_t size, char *out);
+bool miplay_hmac_hex(psa_algorithm_t type, const uint8_t *key, size_t key_len,
                      const uint8_t *data, size_t len, char *out);
 bool miplay_secure_equal(const void *a, const void *b, size_t n);
 bool miplay_safety_init(miplay_safety_t *s, const char *endpoint_text);

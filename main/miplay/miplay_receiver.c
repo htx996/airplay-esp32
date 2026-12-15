@@ -21,8 +21,8 @@
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "mdns.h"
-#include "mbedtls/base64.h"
-#include "mbedtls/md.h"
+#include "base64.h"
+#include "psa/crypto.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -155,7 +155,7 @@ static bool safety_info(session_t *s,miplay_frame_t f) {
            s->peer,(unsigned)ntohs(peer.sin_port));
   if(!miplay_safety_init(&s->safety,endpoints))return false;
   esp_fill_random(random,sizeof(random));
-  if(!miplay_md_hex(MBEDTLS_MD_MD5,(const uint8_t *)random,sizeof(random),s->safety.local_challenge))return false;
+  if(!miplay_md_hex(PSA_ALG_MD5,(const uint8_t *)random,sizeof(random),s->safety.local_challenge))return false;
   uint8_t p[256];
   size_t n=miplay_envelope("ack","{\"result\":\"0\",\"authKeyType\":\"1\",\"authAlgorithmType\":\"4\",\"integrityType\":\"1\",\"aesKeyType\":\"1\",\"aesIvType\":\"2\"}",p,sizeof(p));
   if(!n||!command(s,0x1401,f.sequence,p,n,false))return false;
@@ -238,8 +238,8 @@ static bool process(session_t *s,miplay_frame_t f) {
   }
   if(f.command==0x29&&!s->auth) {
     char key[33],digest[41];
-    s->auth=f.sequence==0&&n==40&&miplay_md_hex(MBEDTLS_MD_MD5,(const uint8_t *)"0.0.0.0",7,key)&&
-        miplay_hmac_hex(MBEDTLS_MD_SHA1,(const uint8_t *)key,32,(const uint8_t *)s->challenge,strlen(s->challenge),digest)&&
+    s->auth=f.sequence==0&&n==40&&miplay_md_hex(PSA_ALG_MD5,(const uint8_t *)"0.0.0.0",7,key)&&
+        miplay_hmac_hex(PSA_ALG_SHA_1,(const uint8_t *)key,32,(const uint8_t *)s->challenge,strlen(s->challenge),digest)&&
         miplay_secure_equal(p,digest,40);
     return s->auth;
   }
@@ -319,8 +319,11 @@ static bool advertise(void) {
   if(esp_read_mac(mac,ESP_MAC_WIFI_STA)!=ESP_OK)return false;
   memcpy(uuid+10,mac,6);
   uint8_t hash[32];
-  const mbedtls_md_info_t *md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  if(!md||mbedtls_md(md,uuid,sizeof(uuid),hash))return false;
+  size_t hash_len = 0;
+  if (psa_crypto_init() != PSA_SUCCESS ||
+      psa_hash_compute(PSA_ALG_SHA_256, uuid, sizeof(uuid), hash,
+                       sizeof(hash), &hash_len) != PSA_SUCCESS ||
+      hash_len != sizeof(hash)) return false;
   char id[40],json[80],name[65],id_hash[8],app_data[180];
   snprintf(id,sizeof(id),"3ebc4380-5c63-4e8f-9a02-%02x%02x%02x%02x%02x%02x",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
   int n=snprintf(json,sizeof(json),"{\"mico\":{\"device_id\":\"%s\"}}",id);
@@ -328,11 +331,12 @@ static bool advertise(void) {
   uint8_t raw[128]={0x81,0,(uint8_t)(25+n),0x04,0x83,CONTROL_PORT>>8,CONTROL_PORT&255};
   memcpy(raw+7,hash,6);raw[7]=(raw[7]&0xfc)|2;
   memcpy(raw+28,json,n);
-  size_t size;
-  if(mbedtls_base64_encode((uint8_t *)id_hash,sizeof(id_hash),&size,hash,3))return false;
-  id_hash[size]=0;
-  if(mbedtls_base64_encode((uint8_t *)app_data,sizeof(app_data),&size,raw,28+n))return false;
-  app_data[size]=0;
+  int size = base64_encode(hash, 3, id_hash, sizeof(id_hash) - 1);
+  if (size < 0 || size >= (int)sizeof(id_hash)) return false;
+  id_hash[size] = 0;
+  size = base64_encode(raw, 28 + (size_t)n, app_data, sizeof(app_data) - 1);
+  if (size < 0 || size >= (int)sizeof(app_data)) return false;
+  app_data[size] = 0;
   settings_get_device_name(name,sizeof(name));
   mdns_txt_item_t txt[]={{"name",name},{"version","65545"},{"apps","[5]"},{"appsData",app_data},
        {"dev","4"},{"sec","2"},{"flags","Ag=="},{"idHash",id_hash},{"commonData","0"}};
