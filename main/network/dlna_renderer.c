@@ -285,11 +285,20 @@ static esp_err_t fault(httpd_req_t *r, int code) {
   return xml(r, s);
 }
 
+static bool private_peer(httpd_req_t *req) {
+  struct sockaddr_in peer;
+  socklen_t size=sizeof(peer);
+  if (getpeername(httpd_req_to_sockfd(req),(struct sockaddr *)&peer,&size) ||
+      peer.sin_family != AF_INET) return false;
+  uint32_t a=ntohl(peer.sin_addr.s_addr);
+  return (a >> 24)==10 || (a >> 20)==0xac1 || (a >> 16)==0xc0a8;
+}
+
 static esp_err_t control(httpd_req_t *r) {
   bool av = !strcmp(r->uri, "/dlna/av"), rc = !strcmp(r->uri, "/dlna/rc");
   const char *service = av ? AV : rc ? RC : CM;
   char header[160];
-  if (!wifi_is_connected() || !web_request_trusted(r) || !r->content_len || r->content_len > 8192 ||
+  if (!wifi_is_connected() || !private_peer(r) || !web_request_trusted(r) || !r->content_len || r->content_len > 8192 ||
       httpd_req_get_hdr_value_str(r, "SOAPAction", header, sizeof(header)) != ESP_OK)
     return fault(r, 402);
   char *action = strchr(header, '#');

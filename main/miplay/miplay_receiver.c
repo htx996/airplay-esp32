@@ -17,6 +17,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
@@ -33,12 +34,14 @@
 #define CONTROL_PORT 8899
 static const char *TAG="miplay";
 static bool started;
+static SemaphoreHandle_t client_slots, media_slot;
 typedef struct {
   int fd;
   char peer[16],local[16],challenge[16],name[65];
   uint16_t port;
   int volume;
   bool auth,version_seen,source_set,opened,cancel,media_running,media_started,notified;
+  bool owns_media_slot;
   miplay_safety_t safety;
   uint8_t input[MIPLAY_MAX_CONTROL+1],plain[MIPLAY_MAX_CONTROL+1],tx[MIPLAY_MAX_CONTROL+1];
 } session_t;
@@ -204,8 +207,18 @@ static bool open_media(session_t *s,const uint8_t *data,size_t n) {
   *colon=0;
   if(strcmp(text+6,s->peer))return false; // Only connect back to the actual control peer.
   char *end;unsigned long port=strtoul(colon+1,&end,10);
-  if(end==colon+1||!port||port>65535||strcmp(end,"?mirrorMode=2"))return false;
-  if(!network_output_claim(PLAYBACK_SOURCE_MIPLAY))return false;
+  if(end==colon+1||!port||port>65535)return false;
+  if(strcmp(end,"?mirrorMode=2") &&
+      !(s->safety.negotiated && s->safety.local_verified && s->safety.peer_verified &&
+        !strcmp(end,"?mirrorMode=1")))return false;
+  // Multiple control probes are harmless, but only one media session owns
+  // the MiPlay sink. Keep the slot until its control task has fully retired.
+  if(xSemaphoreTake(media_slot,0)!=pdTRUE)return false;
+  if(!network_output_claim(PLAYBACK_SOURCE_MIPLAY)) {
+    xSemaphoreGive(media_slot);
+    return false;
+  }
+  s->owns_media_slot=true;
   s->port=(uint16_t)port;s->opened=true;
   playback_control_set_volume_percent(s->volume);
   __atomic_store_n(&s->media_running,true,__ATOMIC_RELEASE);
@@ -279,8 +292,12 @@ static bool process(session_t *s,miplay_frame_t f) {
   case 0x12:
     if(s->opened&&!network_output_cancelled(PLAYBACK_SOURCE_MIPLAY))metadata(p,n);
     return reply(s,0x13,f.sequence,NULL,0);
-  case 0x04:network_output_pause(PLAYBACK_SOURCE_MIPLAY,true);return reply(s,0x05,f.sequence,NULL,0);
-  case 0x06:network_output_pause(PLAYBACK_SOURCE_MIPLAY,false);return reply(s,0x07,f.sequence,NULL,0);
+  case 0x04:
+    if(s->opened)network_output_pause(PLAYBACK_SOURCE_MIPLAY,true);
+    return reply(s,0x05,f.sequence,NULL,0);
+  case 0x06:
+    if(s->opened)network_output_pause(PLAYBACK_SOURCE_MIPLAY,false);
+    return reply(s,0x07,f.sequence,NULL,0);
   case 0x02:return false;
   default:ESP_LOGW(TAG,"Unsupported control command 0x%04x",f.command);return false;
   }
@@ -321,8 +338,36 @@ done:
   if(s->opened)network_output_cancel(PLAYBACK_SOURCE_MIPLAY);
   shutdown(fd,SHUT_RDWR);close(fd);
   while(__atomic_load_n(&s->media_running,__ATOMIC_ACQUIRE))vTaskDelay(pdMS_TO_TICKS(50));
+  if(s->owns_media_slot)xSemaphoreGive(media_slot);
   free(s);
 }
+
+typedef struct {
+  int fd;
+  struct sockaddr_in peer;
+  char local[16];
+} control_client_t;
+
+static void control_task(void *arg) {
+  control_client_t client=*(control_client_t *)arg;
+  free(arg);
+  serve(client.fd,&client.peer,client.local);
+  xSemaphoreGive(client_slots);
+  vTaskDelete(NULL);
+}
+
+static void accept_control(int fd,const struct sockaddr_in *peer,const char *ip) {
+  if(xSemaphoreTake(client_slots,0)!=pdTRUE) {close(fd);return;}
+  control_client_t *client=malloc(sizeof(*client));
+  if(client) {
+    client->fd=fd;client->peer=*peer;strcpy(client->local,ip);
+    if(xTaskCreate(control_task,"miplay_session",8192,client,4,NULL)==pdPASS)return;
+    free(client);
+  }
+  close(fd);
+  xSemaphoreGive(client_slots);
+}
+
 static bool advertise(void) {
   uint8_t mac[6],uuid[16]={0x3e,0xbc,0x43,0x80,0x5c,0x63,0x4e,0x8f,0x9a,0x02};
   if(esp_read_mac(mac,ESP_MAC_WIFI_STA)!=ESP_OK)return false;
@@ -375,7 +420,7 @@ static void listen_task(void *ctx) {
         int client=accept(fd,(struct sockaddr *)&peer,&len);
         if(client>=0) {
           uint32_t a=ntohl(peer.sin_addr.s_addr);
-          if((a>>24)==10||(a>>20)==0xac1||(a>>16)==0xc0a8)serve(client,&peer,ip);
+          if((a>>24)==10||(a>>20)==0xac1||(a>>16)==0xc0a8)accept_control(client,&peer,ip);
           else close(client);
         }
       }
@@ -387,6 +432,14 @@ static void listen_task(void *ctx) {
 esp_err_t miplay_receiver_start(void) {
   if(started)return ESP_OK;
   if(network_output_init()!=ESP_OK)return ESP_ERR_NO_MEM;
-  if(xTaskCreate(listen_task,"miplay_ctrl",8192,NULL,4,NULL)!=pdPASS)return ESP_ERR_NO_MEM;
+  client_slots=xSemaphoreCreateCounting(3,3);
+  media_slot=xSemaphoreCreateMutex();
+  if(!client_slots||!media_slot||
+     xTaskCreate(listen_task,"miplay_ctrl",4096,NULL,4,NULL)!=pdPASS) {
+    if(client_slots)vSemaphoreDelete(client_slots);
+    if(media_slot)vSemaphoreDelete(media_slot);
+    client_slots=media_slot=NULL;
+    return ESP_ERR_NO_MEM;
+  }
   started=true;return ESP_OK;
 }

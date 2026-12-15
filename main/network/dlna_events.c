@@ -25,7 +25,7 @@ typedef struct {
   uint32_t seq;
   uint64_t digest;
   unsigned failures;
-  bool initial;
+  bool initial, armed;
 } subscription_t;
 
 static SemaphoreHandle_t lock;
@@ -112,7 +112,18 @@ esp_err_t dlna_events_subscribe(httpd_req_t *req) {
   snprintf(timeout,sizeof(timeout),"Second-%u",seconds);
   httpd_resp_set_hdr(req,"SID",sid);
   httpd_resp_set_hdr(req,"TIMEOUT",timeout);
-  return httpd_resp_sendstr(req,"");
+  esp_err_t result=httpd_resp_sendstr(req,"");
+  // GENA initial NOTIFY follows the successful SUBSCRIBE response.
+  xSemaphoreTake(lock,portMAX_DELAY);
+  for (unsigned i=0;i<MAX_SUBSCRIPTIONS;i++) {
+    if (!strcmp(entries[i].sid,sid)) {
+      if (result==ESP_OK) entries[i].armed=true;
+      else if (!entries[i].armed) memset(&entries[i],0,sizeof(entries[i]));
+      break;
+    }
+  }
+  xSemaphoreGive(lock);
+  return result;
 }
 
 esp_err_t dlna_events_unsubscribe(httpd_req_t *req) {
@@ -174,7 +185,7 @@ static void event_task(void *arg) {
       xSemaphoreTake(lock,portMAX_DELAY);
       copy=entries[i];
       xSemaphoreGive(lock);
-      if (!copy.sid[0] || !get_snapshot(copy.service,body,DLNA_EVENT_BODY_MAX)) continue;
+      if (!copy.sid[0] || !copy.armed || !get_snapshot(copy.service,body,DLNA_EVENT_BODY_MAX)) continue;
       uint64_t hash=digest(body);
       if (!copy.initial && hash==copy.digest) continue;
       bool ok=deliver(&copy,body);
