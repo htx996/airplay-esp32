@@ -23,6 +23,9 @@
 #include "dac.h"
 #include "dacp_client.h"
 #include "playback_events.h"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#include "network_output.h"
+#endif
 #include "rtsp_server.h"
 #include "settings.h"
 
@@ -151,6 +154,12 @@ static void local_adjust_volume(float step_db) {
 
 void playback_control_play_pause(void) {
   switch (s_source) {
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  case PLAYBACK_SOURCE_MIPLAY:
+  case PLAYBACK_SOURCE_DLNA:
+    network_output_toggle_pause(s_source);
+    break;
+#endif
   case PLAYBACK_SOURCE_AIRPLAY: {
     if (dacp_is_active()) {
       // Tell the source to toggle playback — it will FLUSH the stream
@@ -197,6 +206,8 @@ void playback_control_volume_up(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_MIPLAY:
+  case PLAYBACK_SOURCE_DLNA:
     local_adjust_volume(VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
@@ -218,6 +229,8 @@ void playback_control_volume_down(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_MIPLAY:
+  case PLAYBACK_SOURCE_DLNA:
     local_adjust_volume(-VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
@@ -327,6 +340,8 @@ void playback_control_toggle_mute(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_MIPLAY:
+  case PLAYBACK_SOURCE_DLNA:
     playback_control_set_muted(!s_muted);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE

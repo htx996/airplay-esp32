@@ -153,14 +153,14 @@ static void start_airplay_services(void) {
   playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   ESP_LOGI(TAG, "AirPlay ready");
 #ifdef CONFIG_DLNA_EXPERIMENTAL
-  esp_err_t dlna_err = dlna_renderer_start();
-  if (dlna_err != ESP_OK) {
-    ESP_LOGW(TAG, "DLNA startup failed: %s", esp_err_to_name(dlna_err));
+  if (settings_network_inputs_active() & NETWORK_INPUT_DLNA) {
+    esp_err_t dlna_err = dlna_renderer_start();
+    if (dlna_err != ESP_OK) ESP_LOGW(TAG, "DLNA startup failed: %s", esp_err_to_name(dlna_err));
   }
 #ifdef CONFIG_MIPLAY_EXPERIMENTAL
-  esp_err_t mi_err = miplay_receiver_start();
-  if (mi_err != ESP_OK) {
-    ESP_LOGW(TAG, "MiPlay startup failed: %s", esp_err_to_name(mi_err));
+  if (settings_network_inputs_active() & NETWORK_INPUT_MIPLAY) {
+    esp_err_t mi_err = miplay_receiver_start();
+    if (mi_err != ESP_OK) ESP_LOGW(TAG, "MiPlay startup failed: %s", esp_err_to_name(mi_err));
   }
 #endif
 #endif

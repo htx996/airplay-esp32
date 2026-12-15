@@ -53,6 +53,9 @@ static const char *TAG = "settings";
 #define NVS_KEY_AIRPLAY_V1     "ap_v1"
 #define NVS_KEY_CH_TRIM        "ch_trim"
 #define NVS_KEY_SENDSPIN       "ss_en"
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#define NVS_KEY_NETWORK_INPUTS "net_inputs"
+#endif
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -288,6 +291,9 @@ static bool settings_gpio_config_valid(const settings_gpio_config_t *config) {
 
 static bool g_airplay_v1;
 static bool g_airplay_v1_configured;
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+static uint8_t g_network_inputs_active, g_network_inputs_configured;
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static bool g_sendspin_enabled;
@@ -299,6 +305,9 @@ esp_err_t settings_init(void) {
   g_gpio_loaded = true;
 
   // Load volume on init
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  g_network_inputs_active = settings_network_inputs_supported();
+#endif
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
   if (err == ESP_OK) {
@@ -375,8 +384,16 @@ esp_err_t settings_init(void) {
     }
 #endif
 
+    #ifdef CONFIG_DLNA_EXPERIMENTAL
+    uint8_t network_inputs;
+    if (nvs_get_u8(nvs, NVS_KEY_NETWORK_INPUTS, &network_inputs) == ESP_OK)
+      g_network_inputs_active = network_inputs & settings_network_inputs_supported();
+    #endif
     nvs_close(nvs);
   }
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  g_network_inputs_configured = g_network_inputs_active;
+#endif
 
   g_airplay_v1_configured = g_airplay_v1;
 #ifdef CONFIG_SENDSPIN_ENABLE
@@ -1717,6 +1734,30 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
   } else {
     ESP_LOGE(TAG, "Failed to save Sendspin: %s", esp_err_to_name(err));
   }
+  return err;
+}
+#endif
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+uint8_t settings_network_inputs_supported(void) {
+#ifdef CONFIG_MIPLAY_EXPERIMENTAL
+  return NETWORK_INPUT_DLNA | NETWORK_INPUT_MIPLAY;
+#else
+  return NETWORK_INPUT_DLNA;
+#endif
+}
+uint8_t settings_network_inputs_active(void) { return g_network_inputs_active; }
+uint8_t settings_network_inputs_configured(void) { return g_network_inputs_configured; }
+esp_err_t settings_set_network_inputs(uint8_t mask) {
+  if (mask & ~settings_network_inputs_supported()) return ESP_ERR_INVALID_ARG;
+  if (mask == g_network_inputs_configured) return ESP_OK;
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) return err;
+  err = nvs_set_u8(nvs, NVS_KEY_NETWORK_INPUTS, mask);
+  if (err == ESP_OK) err = nvs_commit(nvs);
+  nvs_close(nvs);
+  if (err == ESP_OK) g_network_inputs_configured = mask;
   return err;
 }
 #endif

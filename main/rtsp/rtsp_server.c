@@ -29,6 +29,7 @@
 #include "ntp_clock.h"
 #include "ptp_clock.h"
 #include "playback_events.h"
+#include "playback_control.h"
 #include "settings.h"
 #include "dacp_client.h"
 #include "mdns_airplay.h"
@@ -67,12 +68,18 @@ static SemaphoreHandle_t claim_lock;
 #ifdef CONFIG_DLNA_EXPERIMENTAL
 static bool network_owner;
 static bool network_abort;
+static void signal_old_client_stop(int old_slot);
+static bool wait_for_client_task_stopped(int slot_idx, int timeout_ticks);
 bool rtsp_server_claim_network_audio(void) {
   if (!claim_lock || xSemaphoreTake(claim_lock, 0) != pdTRUE) {
     return false;
   }
-  bool ok = server_running && current_slot < 0 &&
-            !__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE);
+  bool ok = server_running && !__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE);
+  if (ok && current_slot >= 0) {
+    int old_slot = current_slot;
+    signal_old_client_stop(old_slot);
+    ok = wait_for_client_task_stopped(old_slot, CLIENT_STOP_WAIT_TICKS) && current_slot < 0;
+  }
   if (ok) {
     __atomic_store_n(&network_abort, false, __ATOMIC_RELEASE);
     __atomic_store_n(&network_owner, true, __ATOMIC_RELEASE);
@@ -114,6 +121,7 @@ void airplay_set_volume(float volume_db) {
 int32_t airplay_get_volume_q15(void) {
 #ifdef CONFIG_DLNA_EXPERIMENTAL
   if (__atomic_load_n(&network_owner, __ATOMIC_ACQUIRE)) {
+    if (playback_control_is_muted()) return 0;
     float db = -15.0f;
     settings_get_volume(&db);
     if (db <= -30.0f) return 0;

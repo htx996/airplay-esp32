@@ -34,11 +34,11 @@
 static audio_output_source_fn s_source = NULL;
 
 void audio_output_set_source(audio_output_source_fn source) {
-  s_source = source;
+  __atomic_store_n(&s_source, source, __ATOMIC_RELEASE);
 }
 
 size_t audio_output_read_source(int16_t *buffer, size_t samples) {
-  audio_output_source_fn source = s_source;
+  audio_output_source_fn source = __atomic_load_n(&s_source, __ATOMIC_ACQUIRE);
   if (source) {
     return source(buffer, samples);
   }

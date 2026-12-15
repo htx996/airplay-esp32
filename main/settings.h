@@ -463,3 +463,12 @@ esp_err_t settings_set_analog_auto(bool on);
  */
 bool settings_get_software_eq_ab(void);
 esp_err_t settings_set_software_eq_ab(bool on);
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+#define NETWORK_INPUT_DLNA 1
+#define NETWORK_INPUT_MIPLAY 2
+uint8_t settings_network_inputs_supported(void);
+uint8_t settings_network_inputs_active(void);
+uint8_t settings_network_inputs_configured(void);
+esp_err_t settings_set_network_inputs(uint8_t mask);
+#endif

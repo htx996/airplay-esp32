@@ -14,7 +14,8 @@
 
 #define CAPACITY 8192
 
-static SemaphoreHandle_t lock;
+static SemaphoreHandle_t lock, claim_serial;
+static uint64_t rendered;
 static network_pcm_t fifo;
 static playback_source_t owner;
 static uint64_t token;
@@ -24,25 +25,47 @@ esp_err_t network_output_init(void) {
   if (lock) return ESP_OK;
   int16_t *storage = heap_caps_malloc(CAPACITY * 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
-  if (!storage || !mutex || !network_pcm_init(&fifo, storage, CAPACITY)) {
+  SemaphoreHandle_t serial = xSemaphoreCreateMutex();
+  if (!storage || !mutex || !serial || !network_pcm_init(&fifo, storage, CAPACITY)) {
     if (mutex) vSemaphoreDelete(mutex);
+    if (serial) vSemaphoreDelete(serial);
     free(storage);
     return ESP_ERR_NO_MEM;
   }
+  claim_serial = serial;
   lock = mutex;
   return ESP_OK;
 }
 
 bool network_output_claim(playback_source_t source) {
-  if (!lock || (source != PLAYBACK_SOURCE_DLNA && source != PLAYBACK_SOURCE_MIPLAY)) return false;
+  if (!lock || (source != PLAYBACK_SOURCE_DLNA && source != PLAYBACK_SOURCE_MIPLAY))
+    return false;
+  if (xSemaphoreTake(claim_serial, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
   xSemaphoreTake(lock, portMAX_DELAY);
-  bool ok = owner == PLAYBACK_SOURCE_NONE && rtsp_server_claim_network_audio();
+  bool available = owner == PLAYBACK_SOURCE_NONE;
+  if (!available && owner == source) {
+    xSemaphoreGive(lock);
+    xSemaphoreGive(claim_serial);
+    return false;
+  }
+  if (!available) cancelled = true;
+  xSemaphoreGive(lock);
+  for (unsigned i = 0; !available && i < 60; ++i) {
+    vTaskDelay(pdMS_TO_TICKS(50));
+    xSemaphoreTake(lock, portMAX_DELAY);
+    available = owner == PLAYBACK_SOURCE_NONE;
+    xSemaphoreGive(lock);
+  }
+  bool ok = available && rtsp_server_claim_network_audio();
   if (ok) {
+    xSemaphoreTake(lock, portMAX_DELAY);
     owner = source;
     token = 0;
+    rendered = 0;
     cancelled = paused = ready = false;
+    xSemaphoreGive(lock);
   }
-  xSemaphoreGive(lock);
+  xSemaphoreGive(claim_serial);
   return ok;
 }
 
@@ -80,10 +103,31 @@ void network_output_pause(playback_source_t source, bool pause) {
   xSemaphoreGive(lock);
 }
 
+unsigned network_output_position_secs(playback_source_t source) {
+  if (!lock) return 0;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  unsigned secs = owner == source && token && fifo.rate ?
+                  (unsigned)(rendered / fifo.rate) : 0;
+  xSemaphoreGive(lock);
+  return secs;
+}
+
+void network_output_toggle_pause(playback_source_t source) {
+  if (!lock) return;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  if (owner == source && token && !cancelled) {
+    paused = !paused;
+    playback_events_emit(source, paused ? PLAYBACK_EVENT_PAUSED :
+                         PLAYBACK_EVENT_PLAYING, NULL);
+  }
+  xSemaphoreGive(lock);
+}
+
 static size_t render(int16_t *out, size_t frames) {
   if (xSemaphoreTake(lock, 0) != pdTRUE) return 0;
   size_t n = ready && !paused && !cancelled ?
              network_pcm_read(&fifo, token, out, frames) : 0;
+  rendered += n;
   xSemaphoreGive(lock);
   return n;
 }

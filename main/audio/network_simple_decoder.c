@@ -3,6 +3,7 @@
 #include "esp_audio_simple_dec.h"
 #include "esp_audio_simple_dec_default.h"
 #include "esp_audio_dec_default.h"
+#include "decoder/impl/esp_aac_dec.h"
 #include "esp_heap_caps.h"
 #include <stdlib.h>
 

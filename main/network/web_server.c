@@ -2292,6 +2292,35 @@ static esp_err_t wifi_reset_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+static esp_err_t network_inputs_get_handler(httpd_req_t *req) {
+  char json[160];
+  snprintf(json, sizeof(json), "{\"success\":true,\"supported\":%u,\"configured\":%u,\"active\":%u,\"restart_required\":%s}",
+           (unsigned)settings_network_inputs_supported(),
+           (unsigned)settings_network_inputs_configured(),
+           (unsigned)settings_network_inputs_active(),
+           settings_network_inputs_configured() != settings_network_inputs_active() ? "true" : "false");
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_sendstr(req, json);
+}
+
+static esp_err_t network_inputs_post_handler(httpd_req_t *req) {
+  char *body = recv_body(req, 128);
+  if (!body) return httpd_resp_send_500(req);
+  cJSON *json = cJSON_Parse(body);
+  free(body);
+  const cJSON *mask = cJSON_GetObjectItemCaseSensitive(json, "mask");
+  if (!cJSON_IsNumber(mask) || mask->valuedouble < 0 || mask->valuedouble > 3 ||
+      mask->valuedouble != (double)mask->valueint ||
+      settings_set_network_inputs((uint8_t)mask->valueint) != ESP_OK) {
+    cJSON_Delete(json);
+    return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid input mask or storage failure");
+  }
+  cJSON_Delete(json);
+  return network_inputs_get_handler(req);
+}
+#endif
+
 #ifdef CONFIG_SENDSPIN_ENABLE
 static esp_err_t sendspin_mode_get_handler(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
@@ -4218,6 +4247,13 @@ esp_err_t web_server_start(uint16_t port) {
                                     .method = HTTP_POST,
                                     .handler = system_restart_handler};
   register_uri(&system_restart_uri);
+
+#ifdef CONFIG_DLNA_EXPERIMENTAL
+  httpd_uri_t network_inputs_get_uri = {.uri="/api/network-inputs", .method=HTTP_GET, .handler=network_inputs_get_handler};
+  register_uri(&network_inputs_get_uri);
+  httpd_uri_t network_inputs_post_uri = {.uri="/api/network-inputs", .method=HTTP_POST, .handler=network_inputs_post_handler};
+  register_uri(&network_inputs_post_uri);
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
   httpd_uri_t sendspin_mode_get_uri = {.uri = "/api/sendspin/mode",
