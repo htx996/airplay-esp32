@@ -3,6 +3,7 @@
 #include "dlna_renderer.h"
 #include "audio_output.h"
 #include "dlna_ssdp.h"
+#include "dlna_scpd.h"
 #include "network_output.h"
 #include "network_wav.h"
 #include "network_simple_decoder.h"
@@ -37,6 +38,7 @@ static SemaphoreHandle_t lock;
 static httpd_handle_t server;
 static bool busy, stopping, paused;
 static char uri[1024], uuid[40];
+static unsigned duration_secs;
 
 static bool cancelled(void) {
   return network_output_cancelled(PLAYBACK_SOURCE_DLNA);
@@ -120,6 +122,11 @@ static void media_task(void *arg) {
     if (codec == NETWORK_CODEC_WAV) {
       network_wav_t wav;
       ok = network_wav_open(&wav, pull, &in);
+      if (ok && wav.sample_rate) {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        duration_secs = (unsigned)(wav.frames_left / wav.sample_rate);
+        xSemaphoreGive(lock);
+      }
       int16_t pcm[512];
       while (ok && wav.frames_left && !cancelled()) {
         size_t n = 0;
@@ -151,29 +158,43 @@ static esp_err_t xml(httpd_req_t *r, const char *s) {
  "<serviceId>urn:upnp-org:serviceId:" kind "</serviceId>" \
  "<SCPDURL>/dlna/" path ".xml</SCPDURL><controlURL>/dlna/" path "</controlURL>" \
  "<eventSubURL>/dlna/events</eventSubURL></service>"
+static bool escape_xml(const char *src, char *dst, size_t cap) {
+  size_t used = 0;
+  for (; *src; src++) {
+    const char *rep = NULL;
+    switch (*src) {
+      case '&': rep = "&amp;"; break;
+      case '<': rep = "&lt;"; break;
+      case '>': rep = "&gt;"; break;
+      case '"': rep = "&quot;"; break;
+    }
+    size_t n = rep ? strlen(rep) : 1;
+    if (n >= cap - used) return false;
+    if (rep) memcpy(dst + used, rep, n); else dst[used] = *src;
+    used += n;
+  }
+  dst[used] = 0;
+  return true;
+}
 static esp_err_t description(httpd_req_t *r) {
-  char body[1800];
+  char body[2400], name[128], escaped[768];
+  settings_get_device_name(name, sizeof(name));
+  if (!escape_xml(name, escaped, sizeof(escaped))) return ESP_FAIL;
   snprintf(body, sizeof(body),
       "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
       "<specVersion><major>1</major><minor>0</minor></specVersion><device>"
-      "<deviceType>" DEVICE "</deviceType><friendlyName>Han Audio DLNA Dev</friendlyName>"
+      "<deviceType>" DEVICE "</deviceType><friendlyName>%s</friendlyName>"
       "<manufacturer>Han</manufacturer><modelName>ESP32-S3</modelName><UDN>uuid:%s</UDN>"
       "<serviceList>" SERVICE("AVTransport", AV, "av")
       SERVICE("RenderingControl", RC, "rc")
       SERVICE("ConnectionManager", CM, "cm")
-      "</serviceList></device></root>", uuid);
+      "</serviceList></device></root>", escaped, uuid);
   return xml(r, body);
 }
-#define SCPD "<?xml version=\"1.0\"?><scpd xmlns=\"urn:schemas-upnp-org:service-1-0\"><specVersion><major>1</major><minor>0</minor></specVersion><actionList>"
-#define ACTION(n) "<action><name>" n "</name></action>"
-#define END "</actionList><serviceStateTable/></scpd>"
 static esp_err_t scpd(httpd_req_t *r) {
-  if (!strcmp(r->uri, "/dlna/av.xml"))
-    return xml(r, SCPD ACTION("SetAVTransportURI") ACTION("Play")
-        ACTION("Pause") ACTION("Stop") ACTION("GetTransportInfo") END);
-  if (!strcmp(r->uri, "/dlna/rc.xml"))
-    return xml(r, SCPD ACTION("GetVolume") ACTION("SetVolume") END);
-  return xml(r, SCPD ACTION("GetProtocolInfo") END);
+  if (!strcmp(r->uri, "/dlna/av.xml")) return xml(r, dlna_av_scpd);
+  if (!strcmp(r->uri, "/dlna/rc.xml")) return xml(r, dlna_rc_scpd);
+  return xml(r, dlna_cm_scpd);
 }
 
 /* Plain-text arguments only. Decode XML ampersands in URLs. */
@@ -233,13 +254,15 @@ static esp_err_t control(httpd_req_t *r) {
     got += (size_t)n;
   }
   body[got] = 0;
-  char value[1024], result[350] = "";
+  char value[1024];
+  char *result = calloc(1, 6500);
+  if (!result) { free(body); return fault(r, 501); }
   int error = 0;
   xSemaphoreTake(lock, portMAX_DELAY);
   if (av && !strcmp(action, "SetAVTransportURI")) {
     if (busy || !argument(body, "CurrentURI", value, sizeof(value)) || !allowed(value))
       error = 714;
-    else strcpy(uri, value);
+    else { strcpy(uri, value); duration_secs = 0; }
   } else if (av && !strcmp(action, "Play")) {
     if (busy && paused && !stopping) {
       paused = false;
@@ -262,12 +285,31 @@ static esp_err_t control(httpd_req_t *r) {
     stopping = busy;
     network_output_cancel(PLAYBACK_SOURCE_DLNA);
   } else if (av && !strcmp(action, "GetTransportInfo")) {
-    snprintf(result, sizeof(result), "<CurrentTransportState>%s</CurrentTransportState>"
+    snprintf(result, 6500, "<CurrentTransportState>%s</CurrentTransportState>"
         "<CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
         !busy || stopping ? "STOPPED" : paused ? "PAUSED_PLAYBACK" :
         network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING");
+  } else if (av && !strcmp(action, "GetPositionInfo")) {
+    unsigned pos = network_output_position_secs(PLAYBACK_SOURCE_DLNA);
+    char *escaped = malloc(6144);
+    if (!escaped || !escape_xml(uri, escaped, 6144)) error = 501;
+    else {
+      int n = snprintf(result, 6500, "<Track>%u</Track><TrackDuration>%02u:%02u:%02u</TrackDuration>"
+          "<TrackMetaData></TrackMetaData><TrackURI>%s</TrackURI>"
+          "<RelTime>%02u:%02u:%02u</RelTime><AbsTime>%02u:%02u:%02u</AbsTime>"
+          "<RelCount>2147483647</RelCount><AbsCount>2147483647</AbsCount>",
+          uri[0] ? 1U : 0U, duration_secs / 3600, duration_secs / 60 % 60, duration_secs % 60,
+          escaped, pos / 3600, pos / 60 % 60, pos % 60, pos / 3600, pos / 60 % 60, pos % 60);
+      if (n < 0 || n >= 6500) error = 501;
+    }
+    free(escaped);
+  } else if (av && !strcmp(action, "GetCurrentTransportActions")) {
+    snprintf(result, 6500, "<Actions>%s</Actions>", busy && !stopping ?
+        (paused ? "Play,Stop" : "Pause,Stop") : uri[0] ? "Play" : "");
+  } else if (!av && !rc && !strcmp(action, "GetCurrentConnectionIDs")) {
+    strcpy(result, "<ConnectionIDs>0</ConnectionIDs>");
   } else if (rc && !strcmp(action, "GetVolume")) {
-    snprintf(result, sizeof(result), "<CurrentVolume>%d</CurrentVolume>",
+    snprintf(result, 6500, "<CurrentVolume>%d</CurrentVolume>",
              playback_control_get_level_percent());
   } else if (rc && !strcmp(action, "SetVolume")) {
     if (!network_output_started(PLAYBACK_SOURCE_DLNA) || !argument(body, "DesiredVolume", value, sizeof(value))) error = 701;
@@ -282,13 +324,17 @@ static esp_err_t control(httpd_req_t *r) {
   } else error = 401;
   xSemaphoreGive(lock);
   free(body);
-  if (error) return fault(r, error);
-  char response[800];
-  int n = snprintf(response, sizeof(response),
+  if (error) { free(result); return fault(r, error); }
+  char *response = malloc(7000);
+  if (!response) { free(result); return fault(r, 501); }
+  int n = snprintf(response, 7000,
       "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
       "<u:%sResponse xmlns:u=\"%s\">%s</u:%sResponse></s:Body></s:Envelope>",
       action, service, result, action);
-  return n > 0 && n < (int)sizeof(response) ? xml(r, response) : fault(r, 501);
+  free(result);
+  esp_err_t status = n > 0 && n < 7000 ? xml(r, response) : fault(r, 501);
+  free(response);
+  return status;
 }
 
 static void discovery(void *arg) {
