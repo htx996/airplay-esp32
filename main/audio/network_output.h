@@ -16,3 +16,5 @@ void network_output_finish(playback_source_t source, bool drain);
 
 unsigned network_output_position_secs(playback_source_t source);
 void network_output_toggle_pause(playback_source_t source);
+
+bool network_output_is_paused(playback_source_t source);

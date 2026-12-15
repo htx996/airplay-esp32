@@ -87,3 +87,7 @@ The experimental WebUI exposes separate NVS-backed DLNA and MiPlay settings, app
 ## ESP-IDF v6.1 crypto compatibility
 
 MiPlay uses PSA hash, HMAC and multipart AES-CBC instead of removed Mbed TLS legacy headers. CBC carries the last ciphertext block between records and retains zero padding and CRC behavior. The Base64 announcement uses the existing firmware encoder. No crypto or compiler warning checks are disabled. Hardware interoperability must still be verified.
+
+## Coexistence audit: lifecycle and control
+
+Reference designs: Squeezelite-ESP32 (single renderer ownership), gmrender-resurrect (UPnP transport and eventing), CastFabric (MiPlay legacy/Safety/WFD), and Espressif esp_audio_codec. Changes: DLNA replacement URI now cancels the previous track without holding the worker's cleanup mutex; Play is idempotent and transport queries use the shared pause state. Live MiPlay continues consuming and discarding PCM while paused, clears queued stale audio on pause/resume, and accepts source-version negotiation after legacy authentication. RTSP header reads have one message deadline instead of one deadline per byte. Network PCM re-buffers after underflow. These changes require target testing. No claim of DLNA certification or vendor compatibility is made.

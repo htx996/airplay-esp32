@@ -41,9 +41,8 @@ static bool send_all(wfd_t *s,int fd,const void *buf,size_t n) {
   }
   return n==0;
 }
-static bool read_exact(wfd_t *s,int fd,void *buf,size_t n) {
+static bool read_until(wfd_t *s,int fd,void *buf,size_t n,int64_t deadline) {
   uint8_t *p=buf;
-  int64_t deadline=esp_timer_get_time()+4000000;
   while(n&&!stop(s)&&esp_timer_get_time()<deadline) {
     int k=recv(fd,p,n,0);
     if(k==0)return false;
@@ -54,6 +53,9 @@ static bool read_exact(wfd_t *s,int fd,void *buf,size_t n) {
     p+=k;n-=(size_t)k;
   }
   return n==0;
+}
+static bool read_exact(wfd_t *s,int fd,void *buf,size_t n) {
+  return read_until(s,fd,buf,n,esp_timer_get_time()+4000000);
 }
 static int connect_peer(wfd_t *s,uint16_t port) {
   int fd=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
@@ -121,8 +123,9 @@ static bool number(const char *s,unsigned limit,unsigned *n) {
 }
 static bool message(wfd_t *s,unsigned *seq) {
   size_t n=0;
+  int64_t deadline=esp_timer_get_time()+4000000;
   while(n<RTSP_LIMIT) {
-    if(!read_exact(s,s->rtsp,s->header+n,1))return false;
+    if(!read_until(s,s->rtsp,s->header+n,1,deadline))return false;
     n++;
     if(n>=4&&!memcmp(s->header+n-4,"\r\n\r\n",4))break;
   }
@@ -131,7 +134,7 @@ static bool message(wfd_t *s,unsigned *seq) {
   char v[40];unsigned body=0;
   if(!field(s->header,"CSeq",v,sizeof(v))||!number(v,65535,seq))return false;
   if(field(s->header,"Content-Length",v,sizeof(v))&&!number(v,RTSP_LIMIT,&body))return false;
-  if(body&&!read_exact(s,s->rtsp,s->body,body))return false;
+  if(body&&!read_until(s,s->rtsp,s->body,body,deadline))return false;
   s->body[body]=0;return true;
 }
 static bool method(wfd_t *s,const char *name) {
@@ -173,7 +176,8 @@ static bool handshake(wfd_t *s) {
 }
 static int media_read(void *ctx,uint8_t *out,size_t capacity) {
   wfd_t *s=ctx;int64_t deadline=esp_timer_get_time()+15000000;
-  while(!s->left&&!stop(s)&&esp_timer_get_time()<deadline) {
+  while(!s->left&&!stop(s)&&(esp_timer_get_time()<deadline ||
+        network_output_is_paused(PLAYBACK_SOURCE_MIPLAY))) {
     fd_set set;FD_ZERO(&set);FD_SET(s->rtsp,&set);FD_SET(s->media,&set);
     int max=s->rtsp>s->media?s->rtsp:s->media;
     struct timeval tv={.tv_usec=250000};
@@ -187,6 +191,7 @@ static int media_read(void *ctx,uint8_t *out,size_t capacity) {
       if(!method(s,"VIDEO_LATENCY")&&
           (!(method(s,"OPTIONS")||method(s,"GET_PARAMETER")||method(s,"SET_PARAMETER"))||
            !response(s,seq,NULL)))return -1;
+      deadline=esp_timer_get_time()+15000000;
     }
     if(FD_ISSET(s->media,&set)) {
       uint8_t h[4];

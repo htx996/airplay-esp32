@@ -19,7 +19,7 @@ static uint64_t rendered;
 static network_pcm_t fifo;
 static playback_source_t owner;
 static uint64_t token;
-static bool cancelled, paused, ready;
+static bool cancelled, paused, ready, draining;
 
 esp_err_t network_output_init(void) {
   if (lock) return ESP_OK;
@@ -62,7 +62,7 @@ bool network_output_claim(playback_source_t source) {
     owner = source;
     token = 0;
     rendered = 0;
-    cancelled = paused = ready = false;
+    cancelled = paused = ready = draining = false;
     xSemaphoreGive(lock);
   }
   xSemaphoreGive(claim_serial);
@@ -92,11 +92,30 @@ void network_output_cancel(playback_source_t source) {
   xSemaphoreGive(lock);
 }
 
+bool network_output_is_paused(playback_source_t source) {
+  if (!lock) return false;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  bool result = owner == source && paused && !cancelled;
+  xSemaphoreGive(lock);
+  return result;
+}
+
+static void set_paused_locked(bool pause) {
+  paused = pause;
+  // A live MiPlay source may continue sending while locally paused.
+  // Drop queued audio and rebuffer on resume, rather than replaying stale PCM.
+  if (owner == PLAYBACK_SOURCE_MIPLAY && token) {
+    fifo.read_pos = 0;
+    fifo.used = 0;
+    ready = false;
+  }
+}
+
 void network_output_pause(playback_source_t source, bool pause) {
   if (!lock) return;
   xSemaphoreTake(lock, portMAX_DELAY);
   if (owner == source && !cancelled && paused != pause) {
-    paused = pause;
+    set_paused_locked(pause);
     if (token) playback_events_emit(source, pause ? PLAYBACK_EVENT_PAUSED :
                                     PLAYBACK_EVENT_PLAYING, NULL);
   }
@@ -116,7 +135,7 @@ void network_output_toggle_pause(playback_source_t source) {
   if (!lock) return;
   xSemaphoreTake(lock, portMAX_DELAY);
   if (owner == source && token && !cancelled) {
-    paused = !paused;
+    set_paused_locked(!paused);
     playback_events_emit(source, paused ? PLAYBACK_EVENT_PAUSED :
                          PLAYBACK_EVENT_PLAYING, NULL);
   }
@@ -128,6 +147,7 @@ static size_t render(int16_t *out, size_t frames) {
   size_t n = ready && !paused && !cancelled ?
              network_pcm_read(&fifo, token, out, frames) : 0;
   rendered += n;
+  if (!fifo.used && !draining) ready = false;
   xSemaphoreGive(lock);
   return n;
 }
@@ -159,7 +179,8 @@ bool network_output_push(playback_source_t source, const int16_t *pcm,
   }
   while (frames && !network_output_cancelled(source)) {
     xSemaphoreTake(lock, portMAX_DELAY);
-    size_t n = paused ? 0 : network_pcm_write(&fifo, token, pcm, frames);
+    size_t n = paused ? (source == PLAYBACK_SOURCE_MIPLAY ? frames : 0) :
+                       network_pcm_write(&fifo, token, pcm, frames);
     if (fifo.used >= 2048) ready = true;
     xSemaphoreGive(lock);
     pcm += n * 2;
@@ -179,6 +200,7 @@ void network_output_finish(playback_source_t source, bool drain) {
   for (unsigned i = 0; drain && i < 300 && !network_output_cancelled(source); ++i) {
     xSemaphoreTake(lock, portMAX_DELAY);
     bool done = !fifo.used || paused;
+    draining = true;
     ready = true;
     xSemaphoreGive(lock);
     if (done) break;
@@ -194,7 +216,7 @@ void network_output_finish(playback_source_t source, bool drain) {
     playback_events_clear(source);
     playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   }
-  ready = paused = false;
+  ready = paused = draining = false;
   owner = PLAYBACK_SOURCE_NONE;
   rtsp_server_release_network_audio();
   xSemaphoreGive(lock);

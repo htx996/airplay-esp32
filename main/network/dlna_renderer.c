@@ -36,7 +36,8 @@
 static const char *TAG = "dlna";
 static SemaphoreHandle_t lock;
 static httpd_handle_t server;
-static bool busy, stopping, paused;
+static bool busy, stopping;
+static bool media_error;
 static char uri[1024], uuid[40];
 static unsigned duration_secs;
 
@@ -144,7 +145,8 @@ static void media_task(void *arg) {
     esp_http_client_cleanup(http);
   }
   xSemaphoreTake(lock, portMAX_DELAY);
-  busy = stopping = paused = false;
+  media_error = !ok && !stopping;
+  busy = stopping = false;
   xSemaphoreGive(lock);
   vTaskDelete(NULL);
 }
@@ -235,7 +237,7 @@ static esp_err_t control(httpd_req_t *r) {
   bool av = !strcmp(r->uri, "/dlna/av"), rc = !strcmp(r->uri, "/dlna/rc");
   const char *service = av ? AV : rc ? RC : CM;
   char header[160];
-  if (!wifi_is_connected() || !web_request_trusted(r) || r->content_len > 8192 ||
+  if (!wifi_is_connected() || !web_request_trusted(r) || !r->content_len || r->content_len > 8192 ||
       httpd_req_get_hdr_value_str(r, "SOAPAction", header, sizeof(header)) != ESP_OK)
     return fault(r, 402);
   char *action = strchr(header, '#');
@@ -259,19 +261,42 @@ static esp_err_t control(httpd_req_t *r) {
   if (!result) { free(body); return fault(r, 501); }
   int error = 0;
   xSemaphoreTake(lock, portMAX_DELAY);
-  if (av && !strcmp(action, "SetAVTransportURI")) {
-    if (busy || !argument(body, "CurrentURI", value, sizeof(value)) || !allowed(value))
+  if ((av || rc) && (!argument(body, "InstanceID", value, sizeof(value)) || strcmp(value, "0"))) {
+    error = 718;
+  } else if (rc && (!argument(body, "Channel", value, sizeof(value)) || strcmp(value, "Master"))) {
+    error = 402;
+  } else if (av && !strcmp(action, "SetAVTransportURI")) {
+    if (!argument(body, "CurrentURI", value, sizeof(value)) ||
+        (value[0] && !allowed(value))) {
       error = 714;
-    else { strcpy(uri, value); duration_secs = 0; }
+    } else {
+      // A controller can change tracks without first sending Stop.
+      // Release this mutex while waiting: the worker needs it for cleanup.
+      if (busy) {
+        stopping = true;
+        network_output_cancel(PLAYBACK_SOURCE_DLNA);
+        for (unsigned i = 0; busy && i < 60; ++i) {
+          xSemaphoreGive(lock);
+          vTaskDelay(pdMS_TO_TICKS(50));
+          xSemaphoreTake(lock, portMAX_DELAY);
+        }
+      }
+      if (busy) error = 701;
+      else {
+        strcpy(uri, value);
+        duration_secs = 0;
+        media_error = false;
+      }
+    }
   } else if (av && !strcmp(action, "Play")) {
-    if (busy && paused && !stopping) {
-      paused = false;
+    if (busy && !stopping && !cancelled()) {
+      // Play is idempotent and resumes a locally paused stream too.
       network_output_pause(PLAYBACK_SOURCE_DLNA, false);
     } else if (busy || !uri[0] || !network_output_claim(PLAYBACK_SOURCE_DLNA)) {
       error = 701;
     } else {
       busy = true;
-      stopping = paused = false;
+      stopping = media_error = false;
       if (xTaskCreate(media_task, "dlna_media", 6144, NULL, 5, NULL) != pdPASS) {
         busy = false;
         network_output_finish(PLAYBACK_SOURCE_DLNA, false);
@@ -280,15 +305,17 @@ static esp_err_t control(httpd_req_t *r) {
     }
   } else if (av && !strcmp(action, "Pause")) {
     if (!busy || !network_output_started(PLAYBACK_SOURCE_DLNA)) error = 701;
-    else { paused = true; network_output_pause(PLAYBACK_SOURCE_DLNA, true); }
+    else network_output_pause(PLAYBACK_SOURCE_DLNA, true);
   } else if (av && !strcmp(action, "Stop")) {
     stopping = busy;
     network_output_cancel(PLAYBACK_SOURCE_DLNA);
   } else if (av && !strcmp(action, "GetTransportInfo")) {
     snprintf(result, 6500, "<CurrentTransportState>%s</CurrentTransportState>"
-        "<CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
-        !busy || stopping ? "STOPPED" : paused ? "PAUSED_PLAYBACK" :
-        network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING");
+        "<CurrentTransportStatus>%s</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
+        !uri[0] ? "NO_MEDIA_PRESENT" : !busy || stopping ? "STOPPED" :
+        network_output_is_paused(PLAYBACK_SOURCE_DLNA) ? "PAUSED_PLAYBACK" :
+        network_output_started(PLAYBACK_SOURCE_DLNA) ? "PLAYING" : "TRANSITIONING",
+        media_error ? "ERROR_OCCURRED" : "OK");
   } else if (av && !strcmp(action, "GetPositionInfo")) {
     unsigned pos = network_output_position_secs(PLAYBACK_SOURCE_DLNA);
     char *escaped = malloc(6144);
@@ -305,7 +332,7 @@ static esp_err_t control(httpd_req_t *r) {
     free(escaped);
   } else if (av && !strcmp(action, "GetCurrentTransportActions")) {
     snprintf(result, 6500, "<Actions>%s</Actions>", busy && !stopping ?
-        (paused ? "Play,Stop" : "Pause,Stop") : uri[0] ? "Play" : "");
+        (network_output_is_paused(PLAYBACK_SOURCE_DLNA) ? "Play,Stop" : "Pause,Stop") : uri[0] ? "Play" : "");
   } else if (!av && !rc && !strcmp(action, "GetCurrentConnectionIDs")) {
     strcpy(result, "<ConnectionIDs>0</ConnectionIDs>");
   } else if (rc && !strcmp(action, "GetVolume")) {

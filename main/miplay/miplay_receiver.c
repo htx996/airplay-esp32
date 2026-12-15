@@ -38,7 +38,7 @@ typedef struct {
   char peer[16],local[16],challenge[16],name[65];
   uint16_t port;
   int volume;
-  bool auth,source_set,opened,cancel,media_running,media_started,notified;
+  bool auth,version_seen,source_set,opened,cancel,media_running,media_started,notified;
   miplay_safety_t safety;
   uint8_t input[MIPLAY_MAX_CONTROL+1],plain[MIPLAY_MAX_CONTROL+1],tx[MIPLAY_MAX_CONTROL+1];
 } session_t;
@@ -232,7 +232,9 @@ static void metadata(const uint8_t *data,size_t len) {
 }
 static bool process(session_t *s,miplay_frame_t f) {
   const uint8_t *p=s->input;size_t n=f.size;
-  if(f.command==0x36&&!s->auth) {
+  if(f.command==0x36&&!s->safety.negotiated&&!s->opened) {
+    if(s->version_seen || !n || n>128 || p[n-1]!=0 || memchr(p,0,n-1))return false;
+    s->version_seen=true;
     const char version[]="2.1.5091615";
     return command(s,0x37,f.sequence,(const uint8_t *)version,sizeof(version),false);
   }
@@ -254,9 +256,14 @@ static bool process(session_t *s,miplay_frame_t f) {
   switch(f.command) {
   case 0x1e:return !n&&device_info(s,f.sequence);
   case 0x34:return !n&&scalar(s,0x35,f.sequence,2);
-  case 0x0e:return !n&&scalar(s,0x0f,f.sequence,s->volume);
-  case 0x1c:return !n&&scalar(s,0x1d,f.sequence,__atomic_load_n(&s->media_started,__ATOMIC_ACQUIRE)?2:3);
-  case 0x10:return !n&&scalar(s,0x11,f.sequence,0);
+  case 0x0e:
+    if(s->opened&&!network_output_cancelled(PLAYBACK_SOURCE_MIPLAY))
+      s->volume=playback_control_get_level_percent();
+    return !n&&scalar(s,0x0f,f.sequence,s->volume);
+  case 0x1c:return !n&&scalar(s,0x1d,f.sequence,
+      __atomic_load_n(&s->media_started,__ATOMIC_ACQUIRE)&&
+      !network_output_is_paused(PLAYBACK_SOURCE_MIPLAY)?2:3);
+  case 0x10:return !n&&scalar(s,0x11,f.sequence,network_output_position_secs(PLAYBACK_SOURCE_MIPLAY));
   case 0x14:return !n&&reply(s,0x15,f.sequence,NULL,0);
   case 0x1a:return !n&&reply(s,0x1b,f.sequence,NULL,0);
   case 0x58:return reply(s,0x59,f.sequence,NULL,0);
@@ -269,7 +276,9 @@ static bool process(session_t *s,miplay_frame_t f) {
     if(s->opened&&!network_output_cancelled(PLAYBACK_SOURCE_MIPLAY))playback_control_set_volume_percent(s->volume);
     return reply(s,0x0d,f.sequence,NULL,0);
   }
-  case 0x12:if(s->opened)metadata(p,n);return reply(s,0x13,f.sequence,NULL,0);
+  case 0x12:
+    if(s->opened&&!network_output_cancelled(PLAYBACK_SOURCE_MIPLAY))metadata(p,n);
+    return reply(s,0x13,f.sequence,NULL,0);
   case 0x04:network_output_pause(PLAYBACK_SOURCE_MIPLAY,true);return reply(s,0x05,f.sequence,NULL,0);
   case 0x06:network_output_pause(PLAYBACK_SOURCE_MIPLAY,false);return reply(s,0x07,f.sequence,NULL,0);
   case 0x02:return false;
