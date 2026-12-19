@@ -835,10 +835,26 @@ size_t audio_receiver_read(int16_t *buffer, size_t samples) {
   if (engine_v2_active()) {
     audio_receiver_arm_engine_v2_anchor();
     // The scheduler works in the sender's clock domain: network = local +
-    // offset.
+    // offset. A lost lock must never be interpreted as an offset of zero:
+    // an existing clock map would then move the RTP cursor by the whole
+    // difference between the sender's and receiver's clock epochs.
+    bool clock_locked = false;
+    const int64_t offset_ns = audio_receiver_network_offset_ns(&clock_locked);
+    const int64_t now_us = esp_timer_get_time();
+    if (!clock_locked) {
+      if (receiver.engine_v2.clock_map.valid) {
+        // Keep the last anchor and buffered PCM, but invalidate the playback
+        // mapping once. On relock the normal anchor path will re-preroll at
+        // the correct RTP position instead of trying to correct a bogus jump.
+        receiver.engine_v2_anchor_pending = true;
+        audio_engine_v2_wait_for_anchor(&receiver.engine_v2, now_us);
+      }
+      memset(buffer, 0,
+             samples * receiver.engine_v2.format.channels * sizeof(*buffer));
+      return samples;
+    }
     const int64_t playout_network_ns =
-        audio_output_get_next_playout_time_ns(esp_timer_get_time()) +
-        audio_receiver_network_offset_ns(NULL);
+        audio_output_get_next_playout_time_ns(now_us) + offset_ns;
     return audio_engine_v2_render(&receiver.engine_v2, playout_network_ns,
                                   buffer, samples);
   }
