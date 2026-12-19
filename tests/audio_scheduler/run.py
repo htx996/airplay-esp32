@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 
 
@@ -42,3 +43,7 @@ with tempfile.TemporaryDirectory(prefix="audio-scheduler-tests-") as temporary:
     print("Audio scheduler host tests", flush=True)
     subprocess.run(command, check=True)
     subprocess.run([str(build / "test")], check=True)
+
+# The scheduler must never be driven in the wrong clock domain during a loss
+# of PTP/NTP lock. Exercise the receiver's playback boundary too.
+subprocess.run([sys.executable, str(ROOT / "tests/clock_loss/run.py")], check=True)
