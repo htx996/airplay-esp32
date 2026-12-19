@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" class="is-hydrating">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -40,6 +40,8 @@
   }
   document.addEventListener('DOMContentLoaded', applyTheme);
   applyTheme();
+  // A broken or stalled script must never leave the page invisible forever.
+  setTimeout(function() { root.classList.add('state-ready'); }, 8000);
 })();
 </script>
 <style>
@@ -102,9 +104,7 @@
 
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html.is-hydrating .top-grid,
-html.is-hydrating .layout{display:none}
-html.is-hydrating .boot-status{display:block}
+html:not(.state-ready) .shell{visibility:hidden}
 html,body{margin:0;min-height:100%}
 body{
   font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","SF Pro Display","Segoe UI","Helvetica Neue",sans-serif;
@@ -137,13 +137,6 @@ body{
   align-items:center;
   min-height:94px;
   text-align:center;
-}
-
-.boot-status{
-  display:none;
-  margin:12px 0 0;
-  color:var(--muted);
-  font-size:13px;
 }
 
 .theme-toggle{
@@ -450,6 +443,12 @@ body{
   background:var(--switch-thumb);
   box-shadow:0 1px 3px rgba(14,31,52,.24);
   transition:transform .2s ease,background .2s ease;
+}
+
+/* Device state is hydrated before showing the page. Do not animate that hydration. */
+html:not(.switch-animations-ready) .switch-track,
+html:not(.switch-animations-ready) .switch-track::after{
+  transition:none!important;
 }
 
 .switch input:checked + .switch-track{
@@ -1306,6 +1305,7 @@ select:disabled{
   .ota-pane > .btn-row{grid-template-columns:1fr}
 }
 </style>
+<noscript><style>html:not(.state-ready) .shell{visibility:visible}</style></noscript>
 </head>
 <body>
 <div class="shell">
@@ -1313,7 +1313,6 @@ select:disabled{
     <div class="hero-grid">
       <div>
         <h1>AirPlay 配置中心</h1>
-        <p class="boot-status" role="status">正在读取设备状态…</p>
       </div>
       <button type="button" class="theme-toggle" id="theme-toggle" onclick="cycleThemeMode()"><span class="theme-icon" aria-hidden="true">◐</span></button>
     </div>
@@ -1365,7 +1364,7 @@ select:disabled{
               <strong>AirPlay 模式</strong>
               <span>多房间模式使用 AirPlay 2；兼容模式用于只支持 AirPlay 1 的播放端，修改后需重启。</span>
             </div>
-            <select class="channel-mode-select" id="airplay-mode" aria-label="AirPlay 模式" disabled onchange="saveAirPlayMode()">
+            <select class="channel-mode-select" id="airplay-mode" aria-label="AirPlay 模式" data-loading disabled onchange="saveAirPlayMode()">
               <option value="0">多房间（AirPlay 2）</option>
               <option value="1">兼容模式（AirPlay 1）</option>
             </select>
@@ -1378,7 +1377,7 @@ select:disabled{
               <strong>AirPlay 图标</strong>
               <span>仅 AirPlay 2 模式生效，保存后重启。机型标识可能影响设备发现和连接，不会增加对应设备的硬件功能。</span>
             </div>
-            <select class="channel-mode-select" id="airplay-model" aria-label="AirPlay 机型标识" disabled onchange="saveAirPlayModel()">
+            <select class="channel-mode-select" id="airplay-model" aria-label="AirPlay 机型标识" data-loading disabled onchange="saveAirPlayModel()">
               <option value="AirPlaySpeaker1,1">扬声器 · 可加入家庭</option>
               <option value="AirPort10,115">AirPort · 可加入家庭</option>
               <option value="AudioAccessory5,1">HomePod mini · 不可加入家庭</option>
@@ -1390,7 +1389,7 @@ select:disabled{
           <div id="airplay-model-msg" aria-live="polite"></div>
           <button class="btn btn-secondary" id="airplay-model-restart" hidden onclick="restart()">重启以应用机型标识</button>
         </div>
-        <div class="setting-block" id="sendspin-control" hidden>
+        <div class="setting-block" id="sendspin-control" data-loading>
           <div class="runtime-control">
             <div class="runtime-copy">
               <strong>Sendspin</strong>
@@ -1409,7 +1408,7 @@ select:disabled{
               <strong>输出声道</strong>
               <span>选择立体声、左声道、右声道或单声道输出。</span>
             </div>
-            <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" disabled onchange="saveOutputChannel()">
+            <select class="channel-mode-select" id="audio-channel-mode" aria-label="输出声道" data-loading disabled onchange="saveOutputChannel()">
               <option value="0">立体声</option>
               <option value="1">仅左声道</option>
               <option value="2">仅右声道</option>
@@ -1424,7 +1423,7 @@ select:disabled{
               <strong>LED 亮度</strong>
               <span>调整状态灯、错误灯和 RGB 灯的整体亮度。</span>
             </div>
-            <div class="brightness-row">
+            <div class="brightness-row" data-loading>
               <input class="brightness-slider" type="range" id="led-brightness" min="0" max="255" value="128" aria-label="LED 亮度" oninput="queueLEDBrightnessSave(this.value, false)" onchange="queueLEDBrightnessSave(this.value, true)">
               <span class="brightness-value" id="led-brightness-value">50%</span>
             </div>
@@ -1437,7 +1436,7 @@ select:disabled{
               <strong>音频元数据</strong>
               <span>开启后可接收歌曲名称、封面图片和播放进度；关闭后不处理这些信息。</span>
             </div>
-            <label class="switch" for="airplay-metadata-enabled">
+            <label class="switch" for="airplay-metadata-enabled" data-loading>
               <input type="checkbox" id="airplay-metadata-enabled" aria-label="音频元数据" disabled onchange="applyAirPlayMetadataChange(this)">
               <span class="switch-track"></span>
             </label>
@@ -1456,7 +1455,7 @@ select:disabled{
         </div>
       </div>
       <div class="eq-toolbar">
-        <span class="eq-mode-chip" id="eq-mode">软件 EQ</span>
+        <span class="eq-mode-chip" id="eq-mode" data-loading>软件 EQ</span>
         <div class="eq-preset-row">
           <select id="eq-preset" onchange="loadEQPreset(this.value)">
             <option value="">选择预设</option>
@@ -1472,7 +1471,7 @@ select:disabled{
       </div>
       <div class="eq-editor">
         <div class="eq-scale"><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
-        <div class="eq-sliders" id="eq-sliders"></div>
+        <div class="eq-sliders" id="eq-sliders" data-loading></div>
       </div>
       <div id="eq-msg"></div>
     </article>
@@ -1662,7 +1661,7 @@ select:disabled{
       <div class="diagnostic-controls">
         <div class="diagnostic-toggle-row">
           <strong>日志记录</strong>
-          <label class="switch" for="web-log-enabled">
+          <label class="switch" for="web-log-enabled" data-loading>
             <input type="checkbox" id="web-log-enabled" aria-label="日志记录" disabled onchange="applyWebLogChange(this)">
             <span class="switch-track"></span>
           </label>
@@ -1707,6 +1706,108 @@ function msg(id, txt, type) {
   if (!el) return;
   el.innerHTML = '<div class="msg ' + type + '">' + txt + '</div>';
   setTimeout(function() { el.innerHTML = ''; }, 4500);
+}
+
+function revealLoaded(selector) {
+  var element = document.querySelector(selector);
+  if (element) element.removeAttribute('data-loading');
+}
+
+// Reuse the last confirmed values during a reload, then refresh them from the device.
+// sessionStorage is scoped to this browser tab and this device origin.
+const initialStateCacheKey = 'airplay-initial-state-v1';
+
+function readInitialState() {
+  try {
+    var state = JSON.parse(sessionStorage.getItem(initialStateCacheKey) || '{}');
+    return state && typeof state === 'object' && !Array.isArray(state) ? state : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function rememberInitialState(key, value) {
+  try {
+    var state = readInitialState();
+    state[key] = value;
+    sessionStorage.setItem(initialStateCacheKey, JSON.stringify(state));
+  } catch (e) {}
+}
+
+function restoreInitialState() {
+  var state = readInitialState();
+  var select;
+  if (state.info && typeof state.info === 'object') {
+    applyInfo(state.info);
+    revealLoaded('#eq-mode');
+  }
+  for (var entry of [
+    ['airplayMode', 'airplay-mode'],
+    ['airplayModel', 'airplay-model'],
+    ['outputChannel', 'audio-channel-mode']
+  ]) {
+    select = document.getElementById(entry[1]);
+    if (typeof state[entry[0]] === 'string' &&
+        Array.from(select.options).some(function(option) { return option.value === state[entry[0]]; })) {
+      select.value = state[entry[0]];
+      select.dataset.savedState = select.value;
+      select.disabled = entry[1] === 'audio-channel-mode' && !!state.outputLocked;
+      revealLoaded('#' + entry[1]);
+    }
+  }
+  if (state.sendspin && typeof state.sendspin === 'object') {
+    var sendspin = document.getElementById('sendspin-control');
+    if (state.sendspin.supported === false) sendspin.hidden = true;
+    else if (state.sendspin.supported === true &&
+             (state.sendspin.value === '0' || state.sendspin.value === '1')) {
+      select = document.getElementById('sendspin-enable');
+      select.value = state.sendspin.value;
+      select.dataset.savedState = select.value;
+      select.disabled = false;
+    }
+    revealLoaded('#sendspin-control');
+  }
+  if (Number.isInteger(state.brightness) &&
+      state.brightness >= 0 && state.brightness <= 255) {
+    document.getElementById('led-brightness').value = state.brightness;
+    updateBrightnessLabel(state.brightness);
+    revealLoaded('.brightness-row');
+  }
+  for (var toggle of [
+    ['metadata', 'airplay-metadata-enabled'],
+    ['webLog', 'web-log-enabled']
+  ]) {
+    if (typeof state[toggle[0]] === 'boolean') {
+      var input = document.getElementById(toggle[1]);
+      input.checked = state[toggle[0]];
+      input.dataset.savedState = input.checked ? 'true' : 'false';
+      input.disabled = false;
+      if (toggle[0] === 'webLog') updateWebLogControls(input.checked);
+      revealLoaded('label[for="' + toggle[1] + '"]');
+    }
+  }
+  if (Array.isArray(state.eqGains) && state.eqGains.length === eqBands &&
+      state.eqGains.every(function(value) {
+        return Number.isInteger(value) && value >= -15 && value <= 15;
+      })) {
+    eqGains = state.eqGains.slice();
+    updateEQSliders();
+    revealLoaded('#eq-sliders');
+  }
+  if (state.gpio && state.gpio.config && state.gpio.defaults) {
+    gpioDefaults = state.gpio.defaults;
+    gpioFields.forEach(function(id) {
+      setGPIOField(id, state.gpio.config[id], gpioDefaults);
+    });
+    markGPIOFieldsClean();
+  }
+  return !!(state.info && state.airplayMode && state.airplayModel &&
+    state.outputChannel && state.sendspin &&
+    Number.isInteger(state.brightness) &&
+    typeof state.metadata === 'boolean' &&
+    typeof state.webLog === 'boolean' &&
+    Array.isArray(state.eqGains) && state.eqGains.length === eqBands &&
+    state.gpio && state.gpio.config && state.gpio.defaults);
 }
 
 function formatEQGain(value) {
@@ -1782,6 +1883,7 @@ async function loadEQ() {
       });
       updateEQSliders();
       markEQDirty(false);
+      rememberInitialState('eqGains', eqGains.slice());
       return;
     }
     throw new Error('均衡器数据格式不兼容');
@@ -1789,6 +1891,8 @@ async function loadEQ() {
     if (location.protocol !== 'file:') {
       msg('eq-msg', '读取均衡器设置失败', 'err');
     }
+  } finally {
+    revealLoaded('#eq-sliders');
   }
 }
 
@@ -1817,11 +1921,15 @@ async function loadOutputChannel() {
     select.value = String(data.mode);
     select.disabled = !!data.locked;
     select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
+    rememberInitialState('outputChannel', select.value);
+    rememberInitialState('outputLocked', !!data.locked);
   } catch (e) {
     select.disabled = true;
     if (location.protocol !== 'file:') {
       msg('audio-channel-msg', '读取输出声道失败', 'err');
     }
+  } finally {
+    revealLoaded('#audio-channel-mode');
   }
 }
 
@@ -1840,6 +1948,8 @@ async function saveOutputChannel() {
     select.value = String(data.mode);
     select.disabled = !!data.locked;
     select.title = data.locked ? '当前 DAC 路由已固定输出声道' : '';
+    rememberInitialState('outputChannel', select.value);
+    rememberInitialState('outputLocked', !!data.locked);
     msg('audio-channel-msg', '输出声道已保存', 'ok');
   } catch (e) {
     msg('audio-channel-msg', e.message || '保存输出声道失败', 'err');
@@ -1874,6 +1984,7 @@ async function postEQ(gains, successText) {
       var commitData = await commitResp.json();
       if (!commitData.success) throw new Error(commitData.error || '保存均衡器失败');
       markEQDirty(false);
+      rememberInitialState('eqGains', gains.slice());
       msg('eq-msg', successText, 'ok');
     } else {
       markEQDirty(true);
@@ -1956,6 +2067,7 @@ async function loadGPIOConfig() {
       setGPIOField(id, data.config ? data.config[id] : -1, gpioDefaults);
     });
     markGPIOFieldsClean();
+    rememberInitialState('gpio', {config: data.config || {}, defaults: gpioDefaults});
   } catch (e) {
     msg('gpio-msg', '加载 GPIO 配置失败', 'err');
   }
@@ -1989,6 +2101,7 @@ async function saveGPIOConfig() {
     var data = await resp.json();
     if (data.success) {
       markGPIOFieldsClean();
+      rememberInitialState('gpio', {config: payload, defaults: gpioDefaults});
       msg('gpio-msg', data.message || 'GPIO 配置已保存，正在重启...', 'ok');
     } else {
       msg('gpio-msg', data.error || '保存 GPIO 配置失败', 'err');
@@ -2169,8 +2282,11 @@ async function loadAirPlayMode() {
     select.value = data.v1 ? '1' : '0';
     select.dataset.savedState = select.value;
     select.disabled = false;
+    rememberInitialState('airplayMode', select.value);
   } catch (e) {
     msg('airplay-mode-msg', '读取 AirPlay 模式失败', 'err');
+  } finally {
+    revealLoaded('#airplay-mode');
   }
 }
 
@@ -2187,6 +2303,7 @@ async function saveAirPlayMode() {
     var data = await resp.json();
     if (!data.success) throw new Error(data.error || '保存失败');
     select.dataset.savedState = select.value;
+    rememberInitialState('airplayMode', select.value);
     msg('airplay-mode-msg', data.restart_required ?
       'AirPlay 模式已保存，重启后生效。' : 'AirPlay 模式已保存。', 'ok');
   } catch (e) {
@@ -2219,11 +2336,14 @@ async function loadAirPlayModel() {
     if (select.value !== data.model) throw new Error('未知机型');
     select.dataset.savedState = data.model;
     select.disabled = false;
+    rememberInitialState('airplayModel', data.model);
     if (data.restart_required) {
       showAirPlayModelStatus(data.model, true, false);
     }
   } catch (e) {
     msg('airplay-model-msg', '读取机型标识失败', 'err');
+  } finally {
+    revealLoaded('#airplay-model');
   }
 }
 
@@ -2240,6 +2360,7 @@ async function saveAirPlayModel() {
     var data = await resp.json();
     if (!resp.ok || !data.success) throw new Error(data.error || '保存失败');
     select.dataset.savedState = data.model;
+    rememberInitialState('airplayModel', data.model);
     showAirPlayModelStatus(data.model, data.restart_required, true);
   } catch (e) {
     select.value = previous;
@@ -2254,16 +2375,21 @@ async function loadSendspinMode() {
   var select = document.getElementById('sendspin-enable');
   try {
     var resp = await fetch('/api/sendspin/mode');
-    if (resp.status === 404) return;
+    if (resp.status === 404) {
+      control.hidden = true;
+      rememberInitialState('sendspin', {supported: false});
+      return;
+    }
     var data = await resp.json();
     if (!data.success) throw new Error(data.error || '读取失败');
-    control.hidden = false;
     select.value = data.enabled ? '1' : '0';
     select.dataset.savedState = select.value;
     select.disabled = false;
+    rememberInitialState('sendspin', {supported: true, value: select.value});
   } catch (e) {
-    control.hidden = false;
     msg('sendspin-msg', '读取 Sendspin 设置失败', 'err');
+  } finally {
+    revealLoaded('#sendspin-control');
   }
 }
 
@@ -2280,6 +2406,7 @@ async function saveSendspinMode() {
     var data = await resp.json();
     if (!data.success) throw new Error(data.error || '保存失败');
     select.dataset.savedState = select.value;
+    rememberInitialState('sendspin', {supported: true, value: select.value});
     msg('sendspin-msg', data.restart_required ?
       'Sendspin 设置已保存，重启后生效。' : 'Sendspin 设置已保存。', 'ok');
   } catch (e) {
@@ -2315,11 +2442,14 @@ async function loadBrightness() {
       var slider = document.getElementById('led-brightness');
       slider.value = data.brightness;
       updateBrightnessLabel(data.brightness);
+      rememberInitialState('brightness', Number(data.brightness));
     }
   } catch (e) {
     if (location.protocol !== 'file:') {
       msg('brightness-msg', '读取 LED 亮度失败', 'err');
     }
+  } finally {
+    revealLoaded('.brightness-row');
   }
 }
 
@@ -2339,6 +2469,7 @@ async function savePendingLEDBrightness() {
     });
     var data = await resp.json();
     if (data.success) {
+      rememberInitialState('brightness', brightness);
       msg('brightness-msg', 'LED 亮度已自动保存', 'ok');
     } else {
       msg('brightness-msg', data.error || '自动保存 LED 亮度失败', 'err');
@@ -2362,6 +2493,7 @@ async function loadAirPlayMetadataConfig() {
       input.checked = !!data.enabled;
       input.dataset.savedState = data.enabled ? 'true' : 'false';
       input.disabled = false;
+      rememberInitialState('metadata', !!data.enabled);
     } else {
       msg('metadata-msg', data.error || '读取音频元数据设置失败', 'err');
     }
@@ -2369,6 +2501,8 @@ async function loadAirPlayMetadataConfig() {
     if (location.protocol !== 'file:') {
       msg('metadata-msg', '读取音频元数据设置失败', 'err');
     }
+  } finally {
+    revealLoaded('label[for="airplay-metadata-enabled"]');
   }
 }
 
@@ -2393,6 +2527,7 @@ async function applyAirPlayMetadataChange(input) {
     if (data.success) {
       input.dataset.savedState = requested ? 'true' : 'false';
       input.disabled = false;
+      rememberInitialState('metadata', requested);
       msg('metadata-msg', '音频元数据设置已保存并实时生效。', 'ok');
     } else {
       input.checked = previous;
@@ -2421,9 +2556,7 @@ async function loadWebLogConfig() {
       input.dataset.savedState = enabled ? 'true' : 'false';
       input.disabled = false;
       updateWebLogControls(enabled);
-      msg('web-log-msg',
-          enabled ? '日志记录已开启。' : '日志记录已关闭。',
-          'info');
+      rememberInitialState('webLog', enabled);
     } else {
       msg('web-log-msg', data.error || '读取日志设置失败', 'err');
     }
@@ -2431,6 +2564,8 @@ async function loadWebLogConfig() {
     if (location.protocol !== 'file:') {
       msg('web-log-msg', '读取日志设置失败', 'err');
     }
+  } finally {
+    revealLoaded('label[for="web-log-enabled"]');
   }
 }
 
@@ -2457,10 +2592,7 @@ async function applyWebLogChange(input) {
       input.dataset.savedState = requested ? 'true' : 'false';
       input.disabled = false;
       updateWebLogControls(requested);
-      msg('web-log-msg',
-          requested ? '日志记录已开启。' :
-                      '日志记录已关闭，后台记录已停止。',
-          'ok');
+      rememberInitialState('webLog', requested);
     } else {
       input.checked = previous;
       input.disabled = false;
@@ -2966,13 +3098,7 @@ function formatRSSI(value) {
   return value + ' dBm（' + quality + '）';
 }
 
-async function loadInfo() {
-  try {
-    var resp = await fetch('/api/system/info');
-    var data = await resp.json();
-    if (!data.success) return;
-
-    var info = data.info;
+function applyInfo(info) {
     document.getElementById('info-ip').textContent = info.ip || '-';
     document.getElementById('info-mac').textContent = info.mac || '-';
     document.getElementById('info-name').textContent = info.device_name || '-';
@@ -3008,11 +3134,34 @@ async function loadInfo() {
       nameInput.dataset.loadedName = currentName;
       updateNameSaveAction();
     }
-  } catch (e) {}
 }
 
+async function loadInfo() {
+  try {
+    var resp = await fetch('/api/system/info');
+    var data = await resp.json();
+    if (!data.success) return;
+    applyInfo(data.info);
+    var info = data.info;
+    rememberInitialState('info', {
+      ip: info.ip, mac: info.mac, device_name: info.device_name,
+      free_heap: info.free_heap, firmware_version: info.firmware_version,
+      wifi_ssid: info.wifi_ssid, saved_wifi_ssid: info.saved_wifi_ssid,
+      wifi_rssi: info.wifi_rssi, wifi_channel: info.wifi_channel,
+      wifi_phy: info.wifi_phy, wifi_bssid: info.wifi_bssid,
+      eq_mode: info.eq_mode
+    });
+  } catch (e) {
+  } finally {
+    revealLoaded('#eq-mode');
+  }
+}
+
+// Build and hydrate before showing the shell, preventing partial cards on refresh.
+buildEQSliders();
+if (restoreInitialState()) document.documentElement.classList.add('state-ready');
+
 window.onload = function() {
-  buildEQSliders();
 
   gpioFields.forEach(function(id) {
     var input = document.getElementById(id);
@@ -3038,13 +3187,7 @@ window.onload = function() {
   };
 
   refreshOTAControls();
-  var revealed = false;
-  function revealPage() {
-    if (revealed) return;
-    revealed = true;
-    document.documentElement.classList.remove('is-hydrating');
-  }
-  var revealTimer = setTimeout(revealPage, 4000);
+  // Keep the page visible while each setting loads into its own control.
   Promise.allSettled([
     loadInfo(),
     loadAirPlayMode(),
@@ -3057,8 +3200,12 @@ window.onload = function() {
     loadGPIOConfig(),
     loadEQ()
   ]).then(function() {
-    clearTimeout(revealTimer);
-    revealPage();
+    document.documentElement.classList.add('state-ready');
+    requestAnimationFrame(function() {
+      requestAnimationFrame(function() {
+        document.documentElement.classList.add('switch-animations-ready');
+      });
+    });
   });
   setInterval(loadInfo, 30000);
 };
